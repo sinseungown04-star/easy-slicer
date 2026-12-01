@@ -1,0 +1,7 @@
+﻿
+1 auto slice: 출력 파일 저장 (.gcode.3mf) | 12m 38s 4.24 g 100층 (0.2mm)
+2 preview: 레이어 100 / 100 · 높이 20.00 mm
+3 compare: 높이 20.00 mm · A 100/100층 · B 166/166층 | A 88OVR / B 82OVR
+4 size X=6cm (one axis): 6 x 2 x 2 cm
+5 undo: 2 x 2 x 2 cm
+DONE

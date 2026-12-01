@@ -1,0 +1,52 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-raft</title></head>
+<body style="margin:0">
+<!-- 래프트 check: manual raft button → G-code has raft layers under the model; parser + auto compromise -->
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + e.lineno));
+    w.addEventListener("unhandledrejection", (e) => log("PAGE REJECT " + (e.reason && e.reason.stack)));
+    const settle = async () => { await wait(300); for (let i = 0; i < 160 && $("slice").disabled; i++) await wait(250); };
+    await wait(1500);
+    const S = w.__easySlicer;
+    for (const c of ["개체 밑에 레이어 깔아서", "래프트 두껍게", "래프트 없이 빨리", "밑에 깔고 튼튼하게"])
+      log(`P [${c}] → ${JSON.stringify(S.parsePrompt(c).opts)}`);
+
+    d.querySelector('#setMode button[data-m="manual"]').click();
+    const buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
+    const dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await settle();
+    const info = async (tag) => {
+      const g = await (await fetch(S.slots.A.result.gcode)).text();
+      const feats = {}; let z = null, firstModelZ = null, cur = "";
+      for (const line of g.split("\n")) {
+        if (line.startsWith("; Z_HEIGHT:")) z = parseFloat(line.slice(11));
+        else if (line.startsWith("; FEATURE:")) { cur = line.slice(10).trim(); feats[cur] = (feats[cur] || 0) + 1; if (firstModelZ === null && /Outer wall/i.test(cur)) firstModelZ = z; }
+      }
+      log(`${tag}: ${$("rLayers").textContent} | ${$("rTime").textContent} ${$("rGrams").textContent} | first outer wall at Z=${firstModelZ} | features ${Object.keys(feats).join(", ")} | risk ${$("rRisk").textContent}`);
+    };
+    await info("raft 0");
+    d.querySelector('.seg[data-key="raft"] button[data-v="3"]').click(); await settle();
+    await info("raft 3");
+    d.querySelector('.seg[data-key="raft"] button[data-v="5"]').click(); await settle();
+    await info("raft 5");
+    $("undoBtn").click(); await settle();
+    log("undo → raft " + S.slots.A.opts.raft);
+
+    // auto: tiny contact model (thin column) with "빨리" in balance → raft or brim chosen?
+    d.querySelector('#setMode button[data-m="auto"]').click();
+    $("autoText").value = "개체 밑에 레이어 깔아서 뽑아줘"; $("autoGo").click(); await settle();
+    log("auto 밑에 레이어: raft " + S.slots.A.opts.raft + " | " + $("autoResult").innerText.replace(/\n+/g, " / "));
+    log("now: " + $("autoNow").innerText.replace(/\n/g, " "));
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

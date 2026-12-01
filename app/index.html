@@ -1,0 +1,265 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Easy Slicer</title>
+  <link rel="stylesheet" href="style.css">
+  <script type="importmap">
+  { "imports": {
+      "three": "./vendor/three/build/three.module.js",
+      "three/addons/": "./vendor/three/examples/jsm/"
+  } }
+  </script>
+</head>
+<body>
+  <header>
+    <div class="brand">Easy Slicer <span>for A1</span></div>
+    <div class="head-actions">
+      <button id="undoBtn" class="btn icon" title="되돌리기 (Ctrl+Z)" disabled>↶ 되돌리기</button>
+      <button id="redoBtn" class="btn icon" title="다시 실행 (Ctrl+Y)" disabled>↷ 다시</button>
+      <label class="btn ghost" for="file">모델 열기</label>
+    </div>
+    <input id="file" type="file" accept=".3dm,.stl,.obj,.3mf" hidden>
+  </header>
+
+  <main>
+    <section id="view">
+      <div class="tabs">
+        <button id="tabModel" data-mode="model" class="on">모델</button>
+        <button id="tabPreview" data-mode="preview" class="waiting">슬라이스 미리보기</button>
+        <button id="tabCompare" data-mode="compare" class="waiting">A vs B 비교</button>
+      </div>
+
+      <!-- 비교 모드: 가운데 구분선과 선수 카드 -->
+      <div id="divider" class="divider" hidden></div>
+      <div id="cardA" class="card slot-a" hidden></div>
+      <div id="cardB" class="card slot-b" hidden></div>
+
+      <!-- 미리보기: 경로 종류 / 겉면 투명도 -->
+      <details id="legend" class="legend" open hidden>
+        <summary>경로 종류 · 보기 옵션</summary>
+        <div id="legendRows"></div>
+        <label class="row hl">
+          <input id="highlight" type="checkbox" checked> 현재 층만 밝게
+        </label>
+        <label class="opacity">
+          겉면(벽) 투명도
+          <input id="shellOpacity" type="range" min="0" max="100" value="92">
+        </label>
+      </details>
+
+      <!-- 미리보기: 높이 슬라이더 / 재생 -->
+      <div id="player" class="player" hidden>
+        <button id="play" class="play" title="재생 / 정지 (스페이스바)">▶</button>
+        <div class="slider-wrap">
+          <input id="layer" type="range" min="0" max="1" value="1">
+          <div class="layer-label"><span id="layerText"></span><span id="layerHint">← → 키로 한 층씩</span></div>
+        </div>
+        <select id="speed" title="재생 속도">
+          <option value="4">느리게</option>
+          <option value="1.2" selected>보통</option>
+          <option value="0.25">빠르게</option>
+        </select>
+      </div>
+
+      <div id="busyA" class="busy slot-a" hidden><span class="spin"></span><span class="tag">A</span>미리보기 계산 중…</div>
+      <div id="busyB" class="busy slot-b" hidden><span class="spin"></span><span class="tag">B</span>미리보기 계산 중…</div>
+
+      <div id="drop" class="drop">
+        <div>
+          <b>.3dm · .stl · .obj · .3mf</b><br>
+          파일을 여기로 끌어다 놓거나 [모델 열기]를 누르세요
+        </div>
+      </div>
+      <div id="modelInfo" class="model-info" hidden></div>
+
+      <!-- 모델 탭: 선택한 모델 옮기기 / 돌리기 / 크기 -->
+      <div id="toolbar" class="toolbar" hidden>
+        <div class="tb-group">
+          <button data-tool="translate" class="on" title="이동 (G)">✥ 이동</button>
+          <button data-tool="rotate" title="회전 (R) · 15° 단위">⟳ 회전</button>
+        </div>
+        <div class="tb-group" title="버튼 한 번에 90°">
+          <span class="tb-label">90° 돌리기</span>
+          <button data-rot="x">X</button>
+          <button data-rot="y">Y</button>
+          <button data-rot="z">Z</button>
+        </div>
+        <div class="tb-group">
+          <span class="tb-label">크기</span>
+          <input id="scalePct" type="number" min="1" max="1000" step="5" value="100"><span class="tb-label">%</span>
+          <button id="sizeBtn" title="가로·세로·높이를 숫자로 정확히 맞추기">📏 정밀 크기</button>
+        </div>
+
+        <!-- 정밀 크기: 가로·세로·높이를 cm/mm로 -->
+        <div id="sizePanel" class="size-panel" hidden>
+          <div class="sp-head">
+            <b>정밀 크기</b>
+            <div class="sp-unit">
+              <button data-u="10" class="on">cm</button>
+              <button data-u="1">mm</button>
+            </div>
+            <button id="sizeClose" class="sp-close" title="닫기">✕</button>
+          </div>
+          <label class="sp-row"><span class="ax x">가로 X</span><input id="sizeX" type="number" step="0.1" min="0.01"><em class="u">cm</em></label>
+          <label class="sp-row"><span class="ax y">세로 Y</span><input id="sizeY" type="number" step="0.1" min="0.01"><em class="u">cm</em></label>
+          <label class="sp-row"><span class="ax z">높이 Z</span><input id="sizeZ" type="number" step="0.1" min="0.01"><em class="u">cm</em></label>
+          <div class="sp-mode" id="sizeMode">
+            <button data-lock="0" class="on">한 축만<small>바꾼 축만 늘거나 줄어듦</small></button>
+            <button data-lock="1">비율 유지<small>나머지 축도 같은 비율로</small></button>
+          </div>
+          <div class="sp-hint">숫자를 입력하고 <b>Enter</b> · A1 최대 25.6 × 25.6 × 25.6 cm</div>
+        </div>
+        <div class="tb-group">
+          <button id="centerBtn" title="베드 가운데로">가운데로</button>
+          <button id="resetBtn" title="위치·방향·크기 처음대로">초기화</button>
+          <button id="fitBtn" title="모델이 화면에 다 보이게">화면 맞춤</button>
+        </div>
+        <div class="tb-hint">모델을 클릭하면 선택 · 화살표를 끌어 이동 · Esc 선택 해제</div>
+      </div>
+    </section>
+
+    <aside id="panel">
+      <!-- 비교 모드에서만: 어느 쪽 설정을 바꿀지 -->
+      <div id="slotPick" class="group slot-pick" hidden>
+        <h3>어느 쪽 설정을 바꿀까요?</h3>
+        <div class="seg slots">
+          <button data-slot="A" class="on"><span class="tag">A</span> 왼쪽</button>
+          <button data-slot="B"><span class="tag b">B</span> 오른쪽</button>
+        </div>
+      </div>
+
+      <!-- 설정 방법: 수동(버튼) / 자동(말로) -->
+      <div class="seg mode-pick" id="setMode">
+        <button data-m="manual" class="on">✋ 수동 설정</button>
+        <button data-m="auto">✨ 자동 설정<small>원하는 걸 글로 적기</small></button>
+      </div>
+
+      <div id="autoBox" class="group auto-box" hidden>
+        <h3>어떻게 뽑고 싶은지 적어주세요</h3>
+        <textarea id="autoText" rows="3" placeholder="예: 선물용이라 예쁘게, 높이 8cm로, 서포트는 없이"></textarea>
+        <div class="policy-head">내 요청 ↔ 실패 줄이기 <span class="tip" title="요청과 모델 분석 결과가 다를 때 어느 쪽을 따를지&#10;· 내 말대로: 적은 건 그대로, 말 안 한 것만 자동&#10;· 균형: 위험이 크면 중간값으로 타협&#10;· 안전 우선: 실패 위험이 가장 낮은 쪽 (방향도 돌림)">?</span></div>
+        <div class="seg policy" id="autoPolicy">
+          <button data-p="literal">내 말대로</button>
+          <button data-p="balance" class="on">균형<small>추천</small></button>
+          <button data-p="safe">안전 우선</button>
+        </div>
+        <button id="autoGo" class="btn primary auto-go">자동으로 맞추기 <small>Enter</small></button>
+        <div class="chips" id="autoChips">
+          <button>선물용이라 예쁘게</button>
+          <button>빨리 테스트로 뽑아볼래</button>
+          <button>튼튼한 부품, 야외에서 써</button>
+          <button>높이 10cm로 맞춰줘</button>
+          <button>눕혀서 최대한 크게</button>
+          <button>재료 아끼고 무광으로</button>
+          <button>알아서 실패 안 하게</button>
+        </div>
+        <div id="autoResult" class="auto-result" hidden></div>
+        <div class="auto-now">
+          <div class="an-head">지금 설정 <button id="toManual" class="link">직접 바꾸기 →</button></div>
+          <div id="autoNow"></div>
+        </div>
+      </div>
+
+      <div id="manualBox">
+      <div class="group">
+        <h3>품질</h3>
+        <div class="seg" data-key="quality">
+          <button data-v="fast">빠르게<small>0.28mm</small></button>
+          <button data-v="normal" class="on">보통<small>0.20mm</small></button>
+          <button data-v="fine">정밀하게<small>0.12mm</small></button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>튼튼함</h3>
+        <div class="seg" data-key="strength">
+          <button data-v="low">가볍게<small>벽2 · 채움10%</small></button>
+          <button data-v="mid" class="on">보통<small>벽3 · 채움15%</small></button>
+          <button data-v="high">튼튼하게<small>벽4 · 채움30%</small></button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>서포트 <span class="tip" title="공중에 뜬 부분을 받쳐주는 임시 구조물">?</span></h3>
+        <div class="seg" data-key="support">
+          <button data-v="none" class="on">없음</button>
+          <button data-v="plate">바닥에서만</button>
+          <button data-v="auto">필요한 곳 전부</button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>래프트 <span class="tip" title="모델 밑에 받침 층을 먼저 깔고 그 위에 출력&#10;바닥에 잘 붙고 들뜸·넘어짐이 줄어듦&#10;대신 시간·재료가 조금 늘고 바닥면이 덜 매끈함">?</span></h3>
+        <div class="seg" data-key="raft">
+          <button data-v="0" class="on">안 함</button>
+          <button data-v="3">깔기<small>3층</small></button>
+          <button data-v="5">두껍게<small>5층</small></button>
+        </div>
+      </div>
+
+      <div class="group">
+        <h3>재료</h3>
+        <div class="seg" data-key="filament">
+          <button data-v="PLA" class="on">PLA</button>
+          <button data-v="PLA_Matte">PLA 매트</button>
+          <button data-v="PETG">PETG</button>
+        </div>
+      </div>
+
+      <details class="group more">
+        <summary>추가 설정</summary>
+        <h3>플레이트</h3>
+        <div class="seg" data-key="plate">
+          <button data-v="textured" class="on">텍스처 PEI<small>A1 기본</small></button>
+          <button data-v="smooth">스무스 PEI</button>
+          <button data-v="cool">쿨 플레이트</button>
+        </div>
+        <h3>바닥 붙임(브림)</h3>
+        <div class="seg" data-key="adhesion">
+          <button data-v="auto" class="on">자동</button>
+          <button data-v="brim">항상</button>
+          <button data-v="none">안 함</button>
+        </div>
+        <h3>모델 단위 <small class="note">(A·B 공통)</small></h3>
+        <div class="seg" data-key="unit">
+          <button data-v="auto" class="on">자동</button>
+          <button data-v="1">mm</button>
+          <button data-v="10">cm</button>
+          <button data-v="1000">m</button>
+          <button data-v="25.4">inch</button>
+        </div>
+      </details>
+      </div>
+
+      <div id="result" class="result" hidden>
+        <dl>
+          <dt>예상 시간</dt><dd id="rTime"></dd>
+          <dt>필라멘트</dt><dd id="rGrams"></dd>
+          <dt>레이어</dt><dd id="rLayers"></dd>
+          <dt>실패 위험</dt><dd id="rRisk"></dd>
+        </dl>
+      </div>
+
+      <button id="slice" class="btn primary big" disabled>모델을 열어주세요</button>
+      <div id="status" class="status"></div>
+      <p class="howto">
+        설정을 바꾸면 미리보기가 자동으로 다시 계산됩니다.<br>
+        출력 방법: ① 저장한 파일을 <b>microSD 카드</b>에 복사해 A1 화면에서 출력,
+        또는 ② <b>Bambu Studio</b>에서 파일을 열고 [프린트]로 전송
+      </p>
+    </aside>
+  </main>
+
+  <script type="module" src="app.js"></script>
+  <script>
+    // index.html을 파일로 직접 열면(서버 없이) 아무것도 작동하지 않음 → 안내
+    if (location.protocol === "file:") {
+      var s = document.getElementById("status");
+      s.textContent = "index.html을 직접 열면 작동하지 않습니다. 폴더의 start.bat(또는 바탕화면 Easy Slicer 아이콘)으로 실행해 주세요.";
+      s.className = "status err";
+    }
+  </script>
+</body>
+</html>

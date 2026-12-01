@@ -1,0 +1,102 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-auto</title></head>
+<body style="margin:0">
+<!-- 자동 설정 check: parser cases → cube resize/undo → overhang model → support auto + real slice -->
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// ASCII STL from boxes [x0,y0,z0,x1,y1,z1]
+function boxesSTL(boxes) {
+  let s = "solid t\n";
+  const tri = (a, b, c) => { s += `facet normal 0 0 0\nouter loop\nvertex ${a}\nvertex ${b}\nvertex ${c}\nendloop\nendfacet\n`; };
+  for (const [x0, y0, z0, x1, y1, z1] of boxes) {
+    const v = (x, y, z) => `${x} ${y} ${z}`;
+    const P = [v(x0,y0,z0), v(x1,y0,z0), v(x1,y1,z0), v(x0,y1,z0), v(x0,y0,z1), v(x1,y0,z1), v(x1,y1,z1), v(x0,y1,z1)];
+    const q = (a, b, c, d) => { tri(P[a], P[b], P[c]); tri(P[a], P[c], P[d]); };
+    q(0,3,2,1); q(4,5,6,7); q(0,1,5,4); q(1,2,6,5); q(2,3,7,6); q(3,0,4,7);
+  }
+  return s + "endsolid t\n";
+}
+
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + e.lineno));
+    w.addEventListener("unhandledrejection", (e) => log("PAGE REJECT " + (e.reason && e.reason.stack)));
+    const settle = async () => { await wait(300); for (let i = 0; i < 120 && $("slice").disabled; i++) await wait(250); };
+    await wait(1500);
+    const S = w.__easySlicer;
+
+    // ---- 1. parser cases ----
+    const cases = ["선물용이라 예쁘게", "빨리 테스트로 뽑아볼래", "튼튼한 부품, 야외에서 써", "높이 10cm로 맞춰줘", "눕혀서 최대한 크게",
+      "재료 아끼고 무광으로", "서포트 없이 빠르고 깔끔하게", "크기 2배로", "키링 5cm", "정밀할 필요 없고 튼튼하게, 채움 30%",
+      "가로 5cm 세로 3cm 높이 2cm", "열에 강하게", "스무스 플레이트에 PLA로", "높이만 5cm", "안녕", "브림 없이", "50%로 줄여줘", "1.5배 키우고 가운데로"];
+    for (const c of cases) {
+      const p = S.parsePrompt(c);
+      const sz = p.size ? JSON.stringify({ s: p.size.sizes.map((x) => x.axis + ":" + x.mm + (x.only ? "only" : "")), f: p.size.factor, fit: p.size.fit }) : "";
+      log(`P [${c}] → ${JSON.stringify(p.opts)} ${sz} ${p.orient || ""} ${p.center ? "center" : ""}`);
+    }
+
+    // ---- 2. cube: auto panel, resize, undo ----
+    d.querySelector('#setMode button[data-m="auto"]').click(); await wait(100);
+    log("auto panel visible: " + !$("autoBox").hidden + " manual hidden: " + $("manualBox").hidden);
+    let buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
+    let dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await settle();
+    const dims = () => { const s = S.worldBox().getSize(S.camera.position.clone()); return [s.x, s.y, s.z].map((v) => v.toFixed(1)).join(" x "); };
+    log("cube loaded: " + dims() + " | " + $("rLayers").textContent);
+    $("autoText").value = "높이 10cm로 맞춰줘";
+    $("autoText").dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await settle();
+    log("after 높이 10cm: " + dims() + " | " + $("rLayers").textContent + " | result: " + $("autoResult").innerText.replace(/\n/g, " / "));
+    $("autoText").value = "가로 5cm 세로 3cm 높이 2cm, 정밀하게";
+    $("autoGo").click(); await settle();
+    log("after 5x3x2: " + dims() + " | opts " + JSON.stringify(S.slots.A.opts) + " | " + $("rLayers").textContent);
+    $("undoBtn").click(); await settle();
+    log("undo: " + dims() + " | quality " + S.slots.A.opts.quality);
+    $("autoText").value = "안녕"; $("autoGo").click(); await wait(200);
+    log("nonsense: " + $("autoResult").innerText.replace(/\n/g, " / "));
+
+    // ---- 3. risk + compromise ----
+    const R = () => $("autoResult").innerText.replace(/\n+/g, " / ");
+    const pol = (p) => d.querySelector(`#autoPolicy button[data-p="${p}"]`).click();
+    const ask = async (t) => { $("autoText").value = t; $("autoGo").click(); await settle(); };
+    const load = async (name, boxes) => {
+      const dt2 = new w.DataTransfer(); dt2.items.add(new w.File([boxesSTL(boxes)], name + ".stl"));
+      w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt2, bubbles: true, cancelable: true }));
+      await settle(); d.querySelector('[data-mode="model"]').click(); await wait(200);
+    };
+    pol("balance");
+    await ask("빨리");
+    log("CUBE balance 빨리: " + JSON.stringify(S.slots.A.opts) + " | risk " + $("rRisk").textContent + " | " + R());
+
+    const T = [[0, 0, 0, 10, 10, 30], [0, 0, 30, 40, 10, 35]];
+    await load("overhangT", T);
+    pol("literal"); await ask("서포트 없이");
+    log("T literal 서포트없이: " + dims() + " " + JSON.stringify(S.slots.A.opts) + " | risk " + $("rRisk").textContent + " | " + R());
+    await load("overhangT", T);
+    pol("balance"); await ask("서포트 없이");
+    log("T balance 서포트없이: " + dims() + " " + JSON.stringify(S.slots.A.opts) + " | risk " + $("rRisk").textContent + " " + $("rTime").textContent + " | " + R());
+    await load("overhangT", T);
+    pol("literal"); await ask("알아서 실패 안 하게");
+    log("T 알아서: " + dims() + " " + JSON.stringify(S.slots.A.opts) + " | risk " + $("rRisk").textContent + " | " + R());
+
+    await load("column", [[0, 0, 0, 8, 8, 80]]);
+    pol("balance"); await ask("빨리 뽑아줘");
+    log("COLUMN balance 빨리: " + dims() + " " + JSON.stringify(S.slots.A.opts) + " | risk " + $("rRisk").textContent + " " + $("rTime").textContent + " | " + R());
+
+    await load("plateT", [[0, 0, 0, 60, 60, 4]]);
+    await ask("PETG로 스무스 플레이트에");
+    log("PLATE balance PETG smooth: " + JSON.stringify(S.slots.A.opts) + " | risk " + $("rRisk").textContent + " (" + $("rRisk").title.replace(/\n/g, " ") + ") | " + R());
+    log("now chips: " + $("autoNow").innerText.replace(/\n/g, " "));
+    await load("overhangT", T);
+    pol("balance"); await ask("서포트 없이");
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

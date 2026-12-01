@@ -1,0 +1,8 @@
+﻿# Slicing engine: downloaded automatically by tools/get-engine.ps1 (~540MB)
+engine/
+# Temporary slicing output
+jobs/
+# OS / editor clutter
+Thumbs.db
+desktop.ini
+.DS_Store
