@@ -96,3 +96,11 @@ jobs/                   슬라이싱 결과가 쌓이는 곳 (지워도 됨)
       OrcaSlicer 소스 위치(https://github.com/SoftFever/OrcaSlicer/tree/v2.5.3)를 안내할 것
 - [ ] 이름이나 로고에 "Bambu Lab", "Orca", "Rhino" 같은 상표를 쓰지 말 것 (출처 표기는 괜찮음)
 - [ ] 과제에는 "OrcaSlicer 엔진 기반, 화면과 설정 단순화는 직접 제작"이라고 밝힐 것
+
+## 저작권 / 이용 조건
+© 2026 sinseungown04-star. All rights reserved.
+
+- 이 저장소는 **과제용으로 공개**한 것입니다. 직접 작성한 코드(`server.ps1`, `start.bat`, `app/*.js`·`index.html`·`style.css`,
+  `web/`, `tools/`, `dev-tools/`)는 **보기만 허용**하며, 허락 없이 복제·수정·재배포·과제 제출에 사용할 수 없습니다.
+- 오픈소스 구성요소(OrcaSlicer 프로필, three.js, rhino3dm, clipper-lib)는 각자의 라이선스를 따릅니다 → `THIRD_PARTY_NOTICES.md`
+- 웹 미리보기: https://sinseungown04-star.github.io/easy-slicer/web/ (설치 없이 보기 전용)
