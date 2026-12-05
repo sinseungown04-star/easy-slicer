@@ -136,9 +136,15 @@ function deviation(key, from, to) {
 const SIDE = { support: { none: 0, plate: 0.012, auto: 0.022 }, adhesion: { auto: 0, none: 0.002, brim: 0.008 },
   raft: { 0: 0, 3: 0.025, 5: 0.035 } };   // 래프트는 시간·재료가 늘고 바닥면이 거칠어져서 브림보다 부담이 큼
 
-// shapes: [{ shape, rotCost, label }] (방향 후보), base = 지금 설정, req = 사용자가 말한 값들, policy: literal | balance | safe
+// 출력 시간 부담 (속도 우선에서 사용) — 대략적인 상대값
+const TIME = { quality: { fast: 0, normal: 0.12, fine: 0.34 }, strength: { low: 0, mid: 0.05, high: 0.13 },
+  support: { none: 0, plate: 0.05, auto: 0.08 }, raft: { 0: 0, 3: 0.06, 5: 0.09 }, adhesion: { auto: 0, none: 0, brim: 0.01 } };
+
+// shapes: [{ shape, rotCost, label }] (방향 후보), base = 지금 설정, req = 사용자가 말한 값들
+// policy: literal (내 말대로) | balance (균형) | safe (안전 우선) | speed (속도 우선: 실패만 크게 안 나면 가장 빨리)
 export function compromise(shapes, base, req, policy) {
   const devMul = policy === "safe" ? 0.06 : 1;
+  const speed = policy === "speed";
   const keys = Object.keys(CHOICES);
   let best = null;
   const combos = [];
@@ -152,9 +158,11 @@ export function compromise(shapes, base, req, policy) {
   for (const s of shapes) {
     for (const c of combos) {
       const r = riskOf(s.shape, c);
-      let cost = r.total + s.rotCost;
+      let cost = (speed ? 0.6 : 1) * r.total + s.rotCost;
+      if (speed) cost += 0.0006 * s.shape.size.z;               // 낮게 놓을수록 층이 적어 빠름
       for (const k of keys) {
         cost += (SIDE[k] ? SIDE[k][c[k]] : 0);
+        if (speed && TIME[k]) cost += TIME[k][c[k]];
         if (k in req) cost += devMul * deviation(k, req[k], c[k]);
         else if (c[k] !== base[k]) cost += k === "support" || k === "adhesion" ? 0.01 : k === "plate" ? 0.03 : 0.05;
       }

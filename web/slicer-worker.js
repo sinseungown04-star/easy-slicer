@@ -204,8 +204,11 @@ function slice(buf, o, progress) {
   const H = maxZ - minZ;
   if (H < 0.1) throw new Error("모델 높이가 너무 낮습니다.");
 
-  const lh = QUALITY[o.quality] || 0.2;
-  const [walls, density] = STRENGTH[o.strength] || STRENGTH.mid;
+  const lhOv = Number(o.layerHeight);
+  const lh = lhOv >= 0.04 && lhOv <= 0.4 ? lhOv : QUALITY[o.quality] || 0.2;   // 상세 설정: 레이어 높이
+  let [walls, density] = STRENGTH[o.strength] || STRENGTH.mid;
+  const wOv = parseInt(o.walls, 10); if (wOv >= 1 && wOv <= 20) walls = wOv;             // 상세 설정: 벽 개수
+  const dOv = parseFloat(o.density); if (dOv >= 0 && dOv <= 100) density = dOv / 100;    // 상세 설정: 채움 밀도 (%)
   const topN = Math.max(3, Math.ceil(0.9 / lh)), botN = Math.max(3, Math.ceil(0.6 / lh));
   const raftN = Number(o.raft) || 0, raftH = 0.3, zOff = raftN * raftH;
 

@@ -1,0 +1,61 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-web</title></head>
+<body style="margin:0">
+<!-- 웹 미리보기 버전(web/) 점검: serve-static.ps1 로 띄운 뒤 run-ui-test.ps1 -Port 8130 -Harness harness-web.html -->
+<iframe id="f" src="/web/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function boxesSTL(boxes) {
+  let s = "solid t\n";
+  const tri = (a, b, c) => { s += `facet normal 0 0 0\nouter loop\nvertex ${a}\nvertex ${b}\nvertex ${c}\nendloop\nendfacet\n`; };
+  for (const [x0, y0, z0, x1, y1, z1] of boxes) {
+    const v = (x, y, z) => `${x} ${y} ${z}`;
+    const P = [v(x0,y0,z0), v(x1,y0,z0), v(x1,y1,z0), v(x0,y1,z0), v(x0,y0,z1), v(x1,y0,z1), v(x1,y1,z1), v(x0,y1,z1)];
+    const q = (a, b, c, d) => { tri(P[a], P[b], P[c]); tri(P[a], P[c], P[d]); };
+    q(0,3,2,1); q(4,5,6,7); q(0,1,5,4); q(1,2,6,5); q(2,3,7,6); q(3,0,4,7);
+  }
+  return s + "endsolid t\n";
+}
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + (e.filename || "") + ":" + e.lineno));
+    w.addEventListener("unhandledrejection", (e) => log("PAGE REJECT " + (e.reason && e.reason.message || e.reason)));
+    w.localStorage.removeItem("easySlicer.ctrlPos"); w.localStorage.removeItem("easySlicer.ctrlRail");
+    await wait(2000);
+    const S = () => w.__easySlicer.slots;
+    const idle = async () => { await wait(600); for (let i = 0; i < 300 && (S().A.busy || S().B.busy); i++) await wait(250); await wait(300); };
+    log("brand: " + d.querySelector(".brand").textContent + " | icons " + d.querySelectorAll("#panel svg.ic").length + " | inset " + !!d.querySelector(".inset"));
+    const dt = new w.DataTransfer(); dt.items.add(new w.File([boxesSTL([[0, 0, 0, 10, 10, 30], [0, 0, 30, 40, 10, 35]])], "T.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await idle();
+    const A = S().A;
+    log(`A sliced: time ${A.result && A.result.time} layers ${A.result && A.result.layers} lh ${A.result && A.result.layerHeight} err ${A.error || "-"} | slice btn "${$("slice").textContent}" disabled ${$("slice").disabled}`);
+    // 상세 설정 레이어 높이 → 웹 엔진에 반영되는지
+    d.querySelector('#setMode button[data-m="detail"]').click(); await wait(500);
+    const inp = d.querySelector('#detailBox .adv-row[data-k="layer_height"] input');
+    log("detail rows " + d.querySelectorAll("#detailBox .adv-row").length + " | lh input " + !!inp + " base " + (inp && inp.value));
+    if (inp) { inp.value = "0.12"; inp.dispatchEvent(new w.Event("change", { bubbles: true })); await idle(); }
+    log(`after adv lh 0.12: layers ${S().A.result && S().A.result.layers} lh ${S().A.result && S().A.result.layerHeight}`);
+    d.querySelector('#setMode button[data-m="simple"]').click(); await wait(300);
+    // 비교 + 추천 + 옆으로 끌기
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    $("ctrlB").querySelector('.mc-seg[data-key="support"] button[data-v="plate"]').click(); await idle();
+    d.querySelector('#recBar button[data-r="safe"]').click(); await wait(300);
+    log(`compare: B ${S().B.result && S().B.result.time} | rec "${$("recMsg").textContent}" | glowB ${$("cardB").classList.contains("rec-glow")} | mini save "${$("ctrlA").querySelector(".mc-save").textContent}" disabled ${$("ctrlA").querySelector(".mc-save").disabled}`);
+    const q = $("ctrlA").querySelector('.mc-seg[data-key="quality"]');
+    const ctr = (el) => { const r = el.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; };
+    const pe = (type, el, x, y) => el.dispatchEvent(new w.PointerEvent(type, { clientX: x, clientY: y, button: 0, buttons: type === "pointerup" ? 0 : 1, bubbles: true, pointerId: 1, isPrimary: true }));
+    const from = q.querySelector('[data-v="normal"]'), to = q.querySelector('[data-v="fine"]');
+    const [x0, y] = ctr(from), [x1] = ctr(to);
+    pe("pointerdown", from, x0, y); for (let k = 1; k <= 8; k++) { pe("pointermove", from, x0 + (x1 - x0) * k / 8, y); await wait(20); } pe("pointerup", to, x1, y);
+    await idle();
+    log(`swipe A quality -> ${S().A.opts.quality} layers ${S().A.result && S().A.result.layers}`);
+    await wait(800);
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

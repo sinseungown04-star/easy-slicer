@@ -33,8 +33,14 @@
 
       <!-- 비교 모드: 가운데 구분선과 선수 카드 -->
       <div id="divider" class="divider" hidden></div>
-      <div id="cardA" class="card slot-a" hidden></div>
-      <div id="cardB" class="card slot-b" hidden></div>
+      <div id="colA" class="cmp-col slot-a" hidden>
+        <div id="cardA" class="card slot-a"></div>
+        <details id="ctrlA" class="mini-ctrl slot-a" open><summary title="끌어서 옮기기 · 더블클릭하면 원래 자리"><span class="grip">⠿</span><span class="tag">A</span><span class="mc-title"> 설정 바꾸기</span><span class="mc-risk"></span></summary><button class="mc-edge" title="좁게 / 넓게"></button><div class="mc-body"></div></details>
+      </div>
+      <div id="colB" class="cmp-col slot-b" hidden>
+        <div id="cardB" class="card slot-b"></div>
+        <details id="ctrlB" class="mini-ctrl slot-b" open><summary title="끌어서 옮기기 · 더블클릭하면 원래 자리"><span class="grip">⠿</span><span class="tag b">B</span><span class="mc-title"> 설정 바꾸기</span><span class="mc-risk"></span></summary><button class="mc-edge" title="좁게 / 넓게"></button><div class="mc-body"></div></details>
+      </div>
 
       <!-- 미리보기: 경로 종류 / 겉면 투명도 -->
       <details id="legend" class="legend" open hidden>
@@ -61,6 +67,25 @@
           <option value="1.2" selected>보통</option>
           <option value="0.25">빠르게</option>
         </select>
+      </div>
+
+      <!-- 비교 모드: 기준을 고르면 더 나은 쪽 카드에 빛 (추천) -->
+      <div id="recBar" class="rec-bar" hidden>
+        <div class="rec-btns">
+          <button data-r="speed"><i data-ic="bolt"></i>속도</button>
+          <button data-r="safe"><i data-ic="shield"></i>안전</button>
+          <button data-r="quality"><i data-ic="sparkle"></i>품질</button>
+        </div>
+        <div id="recMsg" class="rec-msg" hidden></div>
+      </div>
+
+      <!-- 실패 위험이 높고 서포트로 줄일 수 있으면 물어봄 (3D 화면 위쪽에 떠 있음) -->
+      <div id="supportAsk" class="ask" hidden>
+        <div id="supportAskText"></div>
+        <div class="ask-btns">
+          <button id="supportYes" class="btn primary">예, 서포트 만들기</button>
+          <button id="supportNo" class="btn">아니요</button>
+        </div>
       </div>
 
       <div id="busyA" class="busy slot-a" hidden><span class="spin"></span><span class="tag">A</span>미리보기 계산 중…</div>
@@ -130,20 +155,32 @@
         </div>
       </div>
 
-      <!-- 설정 방법: 수동(버튼) / 자동(말로) -->
+      <!-- 설정 방법: 간단(버튼) / 상세(모든 항목) -->
       <div class="seg mode-pick" id="setMode">
-        <button data-m="manual" class="on">✋ 수동 설정</button>
-        <button data-m="auto">✨ 자동 설정<small>원하는 걸 글로 적기</small></button>
+        <button data-m="simple" class="on"><i data-ic="grid"></i>간단 설정<small>버튼 몇 개로</small></button>
+        <button data-m="detail"><i data-ic="sliders"></i>상세 설정<small>모든 항목 직접</small></button>
       </div>
 
-      <div id="autoBox" class="group auto-box" hidden>
-        <h3>어떻게 뽑고 싶은지 적어주세요</h3>
+      <div id="simpleBox">
+      <div class="group easy">
+        <h3>손쉬운 사용 <span class="tip" title="누르면 모델 모양을 분석해서 설정(필요하면 방향까지)을 한 번에 맞춰요&#10;· 균형: 실패 위험과 시간·뒷정리 사이 적당히&#10;· 안전 우선: 실패 위험이 가장 낮게&#10;· 속도 우선: 실패만 크게 안 나면 가장 빨리&#10;마음에 안 들면 ↶ 되돌리기">?</span></h3>
+        <div class="seg preset" id="presetPick">
+          <button data-p="balance"><span class="pi"><i data-ic="balance"></i></span>균형<small>추천</small></button>
+          <button data-p="safe"><span class="pi"><i data-ic="shield"></i></span>안전 우선<small>실패 최소</small></button>
+          <button data-p="speed"><span class="pi"><i data-ic="bolt"></i></span>속도 우선<small>최대한 빨리</small></button>
+        </div>
+        <div id="presetResult" class="auto-result" hidden></div>
+      </div>
+
+      <details id="autoBox" class="group more auto-box">
+        <summary><span class="pi sm"><i data-ic="sparkle"></i></span>말로 설정하기 <small class="note">원하는 걸 글로 적기</small></summary>
         <textarea id="autoText" rows="3" placeholder="예: 선물용이라 예쁘게, 높이 8cm로, 서포트는 없이"></textarea>
-        <div class="policy-head">내 요청 ↔ 실패 줄이기 <span class="tip" title="요청과 모델 분석 결과가 다를 때 어느 쪽을 따를지&#10;· 내 말대로: 적은 건 그대로, 말 안 한 것만 자동&#10;· 균형: 위험이 크면 중간값으로 타협&#10;· 안전 우선: 실패 위험이 가장 낮은 쪽 (방향도 돌림)">?</span></div>
+        <div class="policy-head">내 요청 ↔ 실패 줄이기 <span class="tip" title="요청과 모델 분석 결과가 다를 때 어느 쪽을 따를지&#10;· 내 말대로: 적은 건 그대로, 말 안 한 것만 자동&#10;· 균형: 위험이 크면 중간값으로 타협&#10;· 안전 우선: 실패 위험이 가장 낮은 쪽 (방향도 돌림)&#10;· 속도 우선: 실패만 크게 안 나면 가장 빠른 쪽">?</span></div>
         <div class="seg policy" id="autoPolicy">
           <button data-p="literal">내 말대로</button>
           <button data-p="balance" class="on">균형<small>추천</small></button>
           <button data-p="safe">안전 우선</button>
+          <button data-p="speed">속도 우선</button>
         </div>
         <button id="autoGo" class="btn primary auto-go">자동으로 맞추기 <small>Enter</small></button>
         <div class="chips" id="autoChips">
@@ -157,12 +194,14 @@
         </div>
         <div id="autoResult" class="auto-result" hidden></div>
         <div class="auto-now">
-          <div class="an-head">지금 설정 <button id="toManual" class="link">직접 바꾸기 →</button></div>
+          <div class="an-head">지금 설정</div>
           <div id="autoNow"></div>
         </div>
-      </div>
+      </details>
 
-      <div id="manualBox">
+      <div id="advNote" class="adv-note" hidden></div>
+
+      <div class="inset">
       <div class="group">
         <h3>품질</h3>
         <div class="seg" data-key="quality">
@@ -207,6 +246,7 @@
           <button data-v="PETG">PETG</button>
         </div>
       </div>
+      </div>
 
       <details class="group more">
         <summary>추가 설정</summary>
@@ -232,6 +272,8 @@
         </div>
       </details>
       </div>
+
+      <div id="detailBox" class="detail-box" hidden></div>
 
       <div id="result" class="result" hidden>
         <dl>

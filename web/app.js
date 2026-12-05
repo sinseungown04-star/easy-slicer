@@ -1,4 +1,4 @@
-// Easy Slicer UI — 모델 미리보기 + 쉬운 설정 → 서버의 OrcaSlicer 엔진 호출
+// Easy Slicer UI (웹 미리보기 버전) — 모델 미리보기 + 쉬운 설정 → 브라우저 안의 간단한 엔진(slicer-worker.js)
 // 슬롯 A(기본)와 B(비교용)가 각자 설정·슬라이스 결과·미리보기를 가진다.
 import * as THREE from "three";
 import { OrbitControls } from "three/addons/controls/OrbitControls.js";
@@ -11,6 +11,12 @@ import { STLExporter } from "three/addons/exporters/STLExporter.js";
 import { GcodePreview, FEATURES } from "./gcode-preview.js";
 import { parsePrompt, NAMES, KEY_NAMES } from "./auto-setup.js";
 import { analyzeShape, riskOf, riskLevel, pct, compromise } from "./risk.js";
+import { buildAdvancedPanel, loadProfiles, baseValues, sameValue, ADV_FIELDS } from "./advanced.js";
+import { ic, fillIcons, ICON_URL } from "./icons.js";
+fillIcons(document);
+document.documentElement.style.setProperty("--ic-download", ICON_URL("download"));
+document.documentElement.style.setProperty("--ic-download-white", ICON_URL("download", "white"));          // 저장 버튼 앞 (마스크)
+document.documentElement.style.setProperty("--ic-sparkle-gray", ICON_URL("sparkle", "#8e8e93")); // 말로 설정 입력칸 안
 
 const BED = 256; // Bambu Lab A1 출력 크기 256 x 256 x 256 mm
 const $ = (id) => document.getElementById(id);
@@ -33,10 +39,11 @@ function makeScene() {
   const sun = new THREE.DirectionalLight(0xffffff, 2);
   sun.position.set(-1, -2, 3);
   scene.add(sun);
-  const plate = new THREE.Mesh(new THREE.PlaneGeometry(BED, BED), new THREE.MeshStandardMaterial({ color: 0x3a3d42, roughness: 0.9 }));
+  // 화이트 무드: 밝은 회색 베드 + 옅은 격자
+  const plate = new THREE.Mesh(new THREE.PlaneGeometry(BED, BED), new THREE.MeshStandardMaterial({ color: 0xe9ecf0, roughness: 0.95 }));
   plate.position.set(BED / 2, BED / 2, -0.1);
   scene.add(plate);
-  const grid = new THREE.GridHelper(BED, 16, 0x6a6f78, 0x50545b);
+  const grid = new THREE.GridHelper(BED, 16, 0xc3c9d1, 0xd6dae0);
   grid.rotation.x = Math.PI / 2;
   grid.position.set(BED / 2, BED / 2, 0);
   scene.add(grid);
@@ -109,10 +116,265 @@ function reflectOpts() {
   segs.forEach((seg) => {
     const v = seg.dataset.key === "unit" ? unit : o[seg.dataset.key];
     seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", b.dataset.v === v));
+    // 제목 오른쪽에 고른 칸의 자세한 값 (예: 품질 … 0.20mm) — 칸 안은 글자 하나로 깔끔하게
+    const h = seg.previousElementSibling, sm = seg.querySelector("button.on small");
+    if (h && h.tagName === "H3") h.dataset.val = sm ? sm.textContent : "";
   });
   document.querySelectorAll(".slots button").forEach((b) => b.classList.toggle("on", b.dataset.slot === editSlot));
   $("panel").classList.toggle("editing-b", mode === "compare" && editSlot === "B");
   renderAutoNow(o);
+  advPanel.update(o);
+  updateMiniCtrls();
+  const n = Object.keys(o.adv || {}).length;
+  const note = $("advNote");
+  note.hidden = !n;
+  if (n) note.innerHTML = `${ic("sliders")} 상세 설정에서 바꾼 항목 <b>${n}개</b>가 함께 적용돼요 (아래 버튼보다 우선) <button class="link" id="advGo">보기</button>`;
+}
+
+// ================= 비교 모드: A·B 각자의 작은 조작 창 =================
+const MINI = [
+  ["quality", "품질", [["fast", "빠르게"], ["normal", "보통"], ["fine", "정밀"]], "layers"],
+  ["strength", "강도", [["low", "가볍게"], ["mid", "보통"], ["high", "튼튼"]], "cube"],
+  ["support", "서포트", [["none", "없음"], ["plate", "바닥만"], ["auto", "전부"]], "pillars"],
+  ["raft", "래프트", [["0", "안 함"], ["3", "3층"], ["5", "5층"]], "raft"],
+  ["filament", "재료", [["PLA", "PLA"], ["PLA_Matte", "매트"], ["PETG", "PETG"]], "spool"],
+  ["plate", "판", [["textured", "텍스처"], ["smooth", "스무스"], ["cool", "쿨"]], "plate"],
+  ["adhesion", "브림", [["auto", "자동"], ["brim", "항상"], ["none", "안 함"]], "brim"],
+];
+// 작은 창 = 오른쪽 큰 패널을 줄인 것: [간단 | 상세] 탭, 손쉬운 사용, 말로 설정하기, 7가지 설정, 상세 설정 전체, 저장 버튼
+const miniAdv = {};
+for (const id of ["A", "B"]) {
+  const body = $("ctrl" + id).querySelector(".mc-body");
+  body.innerHTML = `
+    <div class="mc-tabs"><button data-t="simple" class="on">${ic("grid")}간단</button><button data-t="detail">${ic("sliders")}상세</button></div>
+    <div class="mc-simple">
+      <div class="mc-h">손쉬운 사용</div>
+      <div class="mc-presets">
+        <button data-p="balance" title="실패 위험과 시간 사이 적당히">${ic("balance")}균형</button>
+        <button data-p="safe" title="실패 위험이 가장 낮게">${ic("shield")}안전</button>
+        <button data-p="speed" title="실패만 크게 안 나면 가장 빨리">${ic("bolt")}속도</button>
+      </div>
+      <input class="mc-prompt" type="text" placeholder="말로 설정 (예: 빨리, 튼튼하게)">
+      <div class="auto-result mc-result" hidden></div>
+      <div class="mc-h">설정</div>
+      <div class="mc-rows"></div>
+    </div>
+    <div class="mc-detail detail-box" hidden></div>
+    <button class="btn primary mc-save" disabled>${id} 저장</button>`;
+  const rows = body.querySelector(".mc-rows"), res = body.querySelector(".mc-result");
+  body.querySelectorAll(".mc-tabs button").forEach((b) => b.addEventListener("click", () => {
+    body.querySelectorAll(".mc-tabs button").forEach((x) => x.classList.toggle("on", x === b));
+    body.querySelector(".mc-simple").hidden = b.dataset.t !== "simple";
+    body.querySelector(".mc-detail").hidden = b.dataset.t !== "detail";
+  }));
+  body.querySelectorAll(".mc-presets button").forEach((b) => b.addEventListener("click", () => {
+    if (!current || !slots[id].opts) return;
+    editSlot = id;
+    applyAuto("", { policy: b.dataset.p, box: res });
+  }));
+  body.querySelector(".mc-prompt").addEventListener("keydown", (e) => {
+    if (e.key !== "Enter" || e.isComposing || !slots[id].opts) return;
+    e.preventDefault();
+    editSlot = id;
+    applyAuto(e.target.value, { box: res });
+  });
+  body.querySelector(".mc-save").addEventListener("click", () => saveSlot(slots[id]));
+  miniAdv[id] = buildAdvancedPanel(body.querySelector(".mc-detail"), (key, value) => onAdvChange(id, key, value), { compact: true });
+  for (const [key, label, vals, icon] of MINI) {
+    const row = document.createElement("div"); row.className = "mc-row";
+    const lab = document.createElement("span"); lab.innerHTML = ic(icon) + label;
+    const seg = document.createElement("div"); seg.className = "mc-seg"; seg.dataset.key = key;
+    for (const [v, t] of vals) { const b = document.createElement("button"); b.dataset.v = v; b.textContent = t; seg.appendChild(b); }
+    seg.addEventListener("click", (e) => {
+      const b = e.target.closest("button"); if (!b) return;
+      const s = slots[id]; if (!s.opts || s.opts[key] === b.dataset.v) return;
+      pushUndo();
+      s.opts = { ...s.opts, [key]: b.dataset.v };
+      editSlot = id;                       // 오른쪽 패널도 이쪽을 따라감
+      clearPresetMark();
+      res.hidden = true;
+      scheduleSlice(id);
+      reflectOpts();
+    });
+    row.append(lab, seg); rows.appendChild(row);
+  }
+}
+// ---- 분할 버튼: 누르기 + 옆으로 끌어서 바꾸기 (iPhone처럼) ----
+// 누른 채 좌우로 끌면 흰 손잡이가 손가락 아래 칸으로 따라가고, 손을 떼면 그 칸이 선택됨 (그 칸 click()과 똑같이 처리)
+const SWIPE_SEGS = "#panel .seg:not(.preset), .mc-seg, .mc-tabs";
+let swipe = null;   // { seg, start, x, moved, over }
+function segBtnAt(seg, x) {
+  const bs = [...seg.querySelectorAll(":scope > button")];
+  let best = null, bd = Infinity;
+  for (const b of bs) {
+    const r = b.getBoundingClientRect(), d = x < r.left ? r.left - x : x > r.right ? x - r.right : 0;
+    if (d < bd) { bd = d; best = b; }
+  }
+  return best;
+}
+document.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0) return;
+  const b = e.target.closest("button"), seg = b && b.parentElement && b.parentElement.matches(SWIPE_SEGS) ? b.parentElement : null;
+  if (!seg || b.disabled) return;
+  swipe = { seg, start: b, x: e.clientX, moved: false, over: b };
+});
+window.addEventListener("pointermove", (e) => {
+  if (!swipe) return;
+  if (!swipe.moved && Math.abs(e.clientX - swipe.x) < 6) return;
+  if (!swipe.moved) { swipe.moved = true; swipe.seg.classList.add("swiping"); }
+  const b = segBtnAt(swipe.seg, e.clientX);
+  if (b !== swipe.over) { if (swipe.over) swipe.over.classList.remove("peek"); swipe.over = b; b.classList.add("peek"); }
+  e.preventDefault();
+});
+function endSwipe(commit) {
+  if (!swipe) return;
+  const { seg, start, over, moved } = swipe;
+  swipe = null;
+  seg.classList.remove("swiping");
+  seg.querySelectorAll(".peek").forEach((x) => x.classList.remove("peek"));
+  // 같은 칸에서 떼면 브라우저가 알아서 click → 여기선 다른 칸으로 옮겼을 때만 대신 눌러줌
+  if (commit && moved && over && over !== start && !over.classList.contains("on")) over.click();
+}
+window.addEventListener("pointerup", () => endSwipe(true));
+window.addEventListener("pointercancel", () => endSwipe(false));
+
+// ---- 설정 바꾸기 창 끌어서 옮기기 (A는 왼쪽 절반, B는 오른쪽 절반 안에서만) ----
+// 위치는 그 절반 안에서의 비율로 기억 → 창 크기가 바뀌어도 같은 느낌의 자리. 더블클릭 = 원래 자리(카드 옆)
+const ctrlPos = (() => { try { return JSON.parse(localStorage.getItem("easySlicer.ctrlPos")) || {}; } catch (e) { return {}; } })();
+const ctrlRail = (() => { try { return JSON.parse(localStorage.getItem("easySlicer.ctrlRail")) || {}; } catch (e) { return {}; } })();   // 좁은 막대 모드
+function saveCtrlPos() { try { localStorage.setItem("easySlicer.ctrlPos", JSON.stringify(ctrlPos)); } catch (e) { /* 무시 */ } }
+function halfOf(id) { const w = view.clientWidth, h = view.clientHeight; return { x0: id === "A" ? 0 : w / 2, w: w / 2, h }; }
+const DOCK_SNAP = 14;    // 바깥 벽에서 이만큼(px) 안으로 오면 달라붙음
+const dockHint = document.createElement("div");
+dockHint.className = "dock-hint"; dockHint.hidden = true;
+view.appendChild(dockHint);
+function placeCtrl(id) {
+  const el = $("ctrl" + id), p = ctrlPos[id];
+  const docked = !!(p && p.dock);
+  el.classList.toggle("docked", docked);
+  document.body.classList.toggle("dock-" + id.toLowerCase(), docked && mode === "compare");
+  if (!p) {                                       // 원래 자리: 카드 옆(흐름 안)으로 돌려놓기
+    if (el.parentElement !== $("col" + id)) { el.classList.remove("floating"); el.style.left = el.style.top = ""; $("col" + id).appendChild(el); }
+    return;
+  }
+  if (el.parentElement !== view) { view.appendChild(el); el.classList.add("floating"); }
+  if (docked) { el.style.left = el.style.top = ""; el.open = true; el.classList.remove("rail"); return; }
+  el.classList.toggle("rail", !!ctrlRail[id]);   // 벽에 붙음: 크게 (위치는 CSS)
+  const H = halfOf(id), cw = el.offsetWidth, ch = el.offsetHeight;
+  const x = H.x0 + Math.min(Math.max(0, H.w - cw), Math.max(0, p.fx * (H.w - cw)));
+  const y = Math.min(Math.max(0, H.h - ch), Math.max(0, p.fy * Math.max(1, H.h - ch)));
+  el.style.left = x + "px"; el.style.top = y + "px";
+}
+function placeFloatingCtrls() { placeCtrl("A"); placeCtrl("B"); }
+new ResizeObserver(() => { if (mode === "compare") placeFloatingCtrls(); }).observe(view);
+for (const id of ["A", "B"]) {
+  const el = $("ctrl" + id), sum = el.querySelector("summary");
+  let drag = null, moved = false;
+  // 움직임은 window에서 받음 (끌기 시작할 때 창이 카드 옆에서 화면 위로 옮겨지면 요소 기준 포인터 캡처가 풀리기 때문)
+  const onMove = (e) => {
+    if (!drag) return;
+    if (!moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 4) return;   // 살짝 누른 건 접기/펼치기
+    moved = true;
+    if (ctrlPos[id] && ctrlPos[id].dock) {             // 벽에서 떼어냄 → 작은 창으로, 잡은 곳은 제목줄 앞쪽
+      ctrlPos[id] = { fx: 0, fy: 0 }; placeCtrl(id);
+      drag.dx = 60; drag.dy = 12;
+    }
+    const H = halfOf(id), cw = el.offsetWidth, ch = el.offsetHeight;
+    const x = Math.min(Math.max(H.x0, e.clientX - drag.vx - drag.dx), H.x0 + Math.max(0, H.w - cw));
+    const y = Math.min(Math.max(0, e.clientY - drag.vy - drag.dy), Math.max(0, H.h - ch));
+    ctrlPos[id] = { fx: H.w > cw ? (x - H.x0) / (H.w - cw) : 0, fy: H.h > ch ? y / (H.h - ch) : 0 };
+    placeCtrl(id);
+    // 바깥 벽(A=왼쪽, B=오른쪽)에 닿으면 붙을 자리 미리 보여주기
+    drag.near = id === "A" ? x - H.x0 <= DOCK_SNAP : x + cw >= H.x0 + H.w - DOCK_SNAP;
+    dockHint.hidden = !drag.near;
+    dockHint.classList.toggle("right", id === "B");
+    dockHint.classList.toggle("slot-b", id === "B");
+  };
+  const end = () => {
+    if (drag && moved && drag.near) { ctrlPos[id] = { dock: true }; placeCtrl(id); }
+    dockHint.hidden = true;
+    if (drag && moved) saveCtrlPos();
+    drag = null;
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", end);
+    window.removeEventListener("pointercancel", end);
+  };
+  sum.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0) return;
+    e.preventDefault();                                   // 글자 선택 방지
+    const r = el.getBoundingClientRect(), v = view.getBoundingClientRect();
+    drag = { dx: e.clientX - r.left, dy: e.clientY - r.top, vx: v.left, vy: v.top, sx: e.clientX, sy: e.clientY };
+    moved = false;
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", end);
+    window.addEventListener("pointercancel", end);
+  });
+  sum.addEventListener("click", (e) => { if (moved) { e.preventDefault(); moved = false; } });   // 끌었으면 접히지 않게
+  sum.addEventListener("dblclick", (e) => { e.preventDefault(); delete ctrlPos[id]; saveCtrlPos(); placeCtrl(id); });
+}
+
+// ---- 좁은 막대 모드: 창 옆 작은 탭(‹ ›)으로 좁게 ↔ 넓게 ----
+function saveRail() { try { localStorage.setItem("easySlicer.ctrlRail", JSON.stringify(ctrlRail)); } catch (e) { /* 무시 */ } }
+function setRail(id, on) {
+  const el = $("ctrl" + id);
+  if (on && ctrlPos[id] && ctrlPos[id].dock) { ctrlPos[id] = { fx: id === "A" ? 0 : 1, fy: 0 }; saveCtrlPos(); }
+  ctrlRail[id] = !!on; saveRail();
+  el.classList.toggle("rail", !!on);
+  if (on) el.open = true;
+  if (mode === "compare") placeCtrl(id);
+}
+for (const id of ["A", "B"]) {
+  const el = $("ctrl" + id);
+  el.classList.toggle("rail", !!ctrlRail[id]);
+  el.querySelector(".mc-edge").addEventListener("click", () => setRail(id, !el.classList.contains("rail")));
+}
+
+function updateMiniCtrls() {
+  for (const id of ["A", "B"]) {
+    const o = slots[id].opts; if (!o) continue;
+    miniAdv[id].update(o);
+    $("ctrl" + id).querySelectorAll(".mc-seg").forEach((seg) =>
+      seg.querySelectorAll("button").forEach((b) => b.classList.toggle("on", String(o[seg.dataset.key] || (seg.dataset.key === "raft" ? "0" : "")) === b.dataset.v)));
+  }
+}
+
+// ================= 상세 설정 =================
+// 상세 설정 한 칸이 바뀜 → 그 슬롯(id)의 opts.adv에 반영. 오른쪽 패널(editSlot)과 비교 화면의 작은 창이 같이 씀
+function onAdvChange(id, key, value) {
+  editSlot = id;
+  const slot = slots[id];
+  if (!slot.opts) return;
+  const adv = { ...(slot.opts.adv || {}) };          // 바꿀 때마다 새 객체 (되돌리기 기록이 안전하게)
+  if (key === null) { if (!Object.keys(adv).length) return; for (const k of Object.keys(adv)) delete adv[k]; }
+  else {
+    const base = baseValues(slot.opts);
+    const isBase = value === null || (base && sameValue(ADV_FIELDS[key], value, base[key]));
+    if (isBase) { if (!(key in adv)) { reflectOpts(); return; } delete adv[key]; }
+    else { if (adv[key] === value) return; adv[key] = value; }
+  }
+  pushUndo();
+  slot.opts = { ...slot.opts, adv };
+  clearPresetMark();
+  scheduleSlice(id);
+  reflectOpts();
+}
+const advPanel = buildAdvancedPanel($("detailBox"), (key, value) => onAdvChange(editSlot, key, value));
+loadProfiles().then(() => reflectOpts()).catch(() => {});
+$("advNote").addEventListener("click", (e) => { if (e.target.id === "advGo") setPanelMode("detail"); });
+
+// 간단 설정 칸들과 같은 뜻으로 (실패 위험 계산용): 상세 설정이 서포트·브림·래프트를 덮어쓴 경우 반영
+function effOpts(o) {
+  const a = o.adv; if (!a) return o;
+  const e = { ...o };
+  const sup = a.enable_support, plateOnly = a.support_on_build_plate_only;
+  if (sup === "0") e.support = "none";
+  else if (sup === "1" || (plateOnly != null && o.support !== "none")) {
+    const po = plateOnly != null ? plateOnly === "1" : o.support === "plate";
+    e.support = po ? "plate" : "auto";
+  }
+  if (a.brim_type) e.adhesion = a.brim_type === "no_brim" ? "none" : a.brim_type === "auto_brim" ? "auto" : "brim";
+  if (a.raft_layers != null) e.raft = Number(a.raft_layers) >= 5 ? "5" : Number(a.raft_layers) > 0 ? "3" : "0";
+  return e;
 }
 
 segs.forEach((seg) => {
@@ -126,9 +388,10 @@ segs.forEach((seg) => {
       unit = v; stlCache = null; applyScale();
       scheduleSlice("A"); if (slots.B.opts && (mode === "compare" || slots.B.result)) scheduleSlice("B");
     } else {
-      slots[editSlot].opts[key] = v;
+      slots[editSlot].opts = { ...slots[editSlot].opts, [key]: v };
       scheduleSlice(editSlot);
     }
+    clearPresetMark();
     reflectOpts();
   });
 });
@@ -137,7 +400,7 @@ document.querySelectorAll(".slots button").forEach((b) =>
   b.addEventListener("click", () => { editSlot = b.dataset.slot; reflectOpts(); refreshUI(); }));
 
 // ================= 모델 불러오기 =================
-const material = new THREE.MeshStandardMaterial({ color: 0x2fbf6c, roughness: 0.55, metalness: 0.05 });
+const material = new THREE.MeshStandardMaterial({ color: 0x2a7de1, roughness: 0.5, metalness: 0.05 });
 const RHINO_UNIT_TO_MM = { 1: 0.001, 2: 1, 3: 10, 4: 1000, 5: 1e6, 8: 25.4, 9: 304.8 };
 function rhinoUnitScale(obj) {
   let u = obj.userData && obj.userData.settings && obj.userData.settings.modelUnitSystem;
@@ -530,9 +793,12 @@ async function runSlice(id, seq) {
       throw new Error("모델이 베드(256×256mm) 밖으로 나가 있어요. [모델] 탭에서 안쪽으로 옮기거나 [가운데로]를 눌러주세요.");
     const { ext, body } = exportForSlicing();
     const o = s.opts;
+    // 웹 엔진에 반영되는 상세 설정: 서포트·브림·래프트(effOpts) + 레이어 높이·벽 개수·채움 밀도
+    const e = effOpts(o), a = o.adv || {};
     const j = await webSlice(id, body, {
-      quality: o.quality, strength: o.strength, support: o.support,
-      filament: o.filament, plate: o.plate, adhesion: o.adhesion, raft: o.raft || "0",
+      quality: e.quality, strength: e.strength, support: e.support,
+      filament: e.filament, plate: e.plate, adhesion: e.adhesion, raft: e.raft || "0",
+      layerHeight: a.layer_height, walls: a.wall_loops, density: a.sparse_infill_density,
     });
     if (seq !== s.seq) return;
     if (!j.ok) throw new Error(j.error);
@@ -730,6 +996,7 @@ function setMode(m) {
   $("player").hidden = m === "model";
   $("divider").hidden = m !== "compare";
   $("slotPick").hidden = m !== "compare";
+  $("panel").hidden = m === "compare";    // 비교 화면은 A·B 각자의 작은 창으로 조작 (오른쪽 큰 패널 숨김)
   if (m === "compare") $("legend").open = false;
   slots.A.preview.group.visible = m !== "model";
   if (current) current.pivot.visible = m === "model";
@@ -771,6 +1038,7 @@ function refreshUI() {
       el.title = rk.factors.length ? "위험 요인 (추정)\n" + rk.factors.map((f) => `· ${f.label} ${pct(f.r)}${f.tip ? " → " + f.tip : ""}`).join("\n") : "눈에 띄는 위험 요인이 없어요";
     } else el.textContent = "-";
   }
+  updateSupportAsk(s);
   const btn = $("slice"), tag = cmp ? `${s.id} ` : "";
   btn.disabled = true;   // 웹 미리보기 버전: 출력 파일 저장 없음
   btn.dataset.done = r ? "1" : "";
@@ -782,18 +1050,82 @@ function refreshUI() {
   if (s.error) status(`${tag}미리보기 계산 실패: ${s.error}`, true);
   else if ($("status").classList.contains("err")) status("");
 
-  $("cardA").hidden = $("cardB").hidden = !cmp;
+  $("colA").hidden = $("colB").hidden = !cmp;
+  $("ctrlA").hidden = $("ctrlB").hidden = !cmp;   // 옮겨서 따로 떠 있을 때도 같이 숨김
+  $("recBar").hidden = !cmp;
+  updateRec();
+  if (cmp) placeFloatingCtrls();
+  for (const x of [A, B]) {               // 작은 창의 저장 버튼 · 제목줄의 실패 위험
+    const rk = x.result && x.opts ? riskNow(x.opts) : null, mr = $("ctrl" + x.id).querySelector(".mc-risk");
+    mr.className = "mc-risk" + (rk ? " lv " + riskLevel(rk.total).cls : "");
+    mr.textContent = rk ? `위험 ${pct(rk.total)}` : x.busy ? "계산 중" : "";
+    const b = $("ctrl" + x.id).querySelector(".mc-save");
+    b.disabled = true;   // 웹 미리보기 버전: 저장 없음
+    b.textContent = x.result ? `${x.id} 미리보기 완료 ✓` : x.busy ? `${x.id} 계산 중…` : x.error ? `${x.id} 계산 실패` : `${x.id} 미리보기`;
+    b.title = x.error || "";
+  }
   if (cmp) renderCards();
   if (activeSlots().length) updateSlider();
 }
 
-$("slice").addEventListener("click", () => {
-  const s = mode === "compare" ? slots[editSlot] : slots.A;
-  if (!s.result) return;
+// ---- 실패 위험이 높으면 "서포트를 자동으로 만들까요?" ----
+const ASK_AT = 0.25;        // 이 이상이면 물어봄 (결과 칸의 "높음" 기준과 같음)
+const ASK_GAIN = 0.08;      // 서포트로 최소 이만큼은 줄어야 물어봄
+const SUP_NAME = { plate: "바닥에서만", auto: "필요한 곳 전부" };
+function supportSuggestion(s) {
+  if (!current || !s.result || s.busy || !s.opts) return null;
+  const cur = riskNow(s.opts);
+  if (!cur || cur.total < ASK_AT) return null;
+  const eff = effOpts(s.opts);
+  if (eff.support === "auto") return null;                       // 이미 전부 켜져 있음
+  let best = null;
+  for (const v of ["plate", "auto"]) {
+    if (v === eff.support) continue;
+    const r = riskOf(shapeCache.shape, { ...eff, support: v });
+    if (!best || r.total < best.risk.total - 0.005) best = { v, risk: r };   // 같으면 간단한 '바닥에서만'
+  }
+  if (!best || cur.total - best.risk.total < ASK_GAIN) return null;
+  return { cur, best };
+}
+function updateSupportAsk(s) {
+  const box = $("supportAsk");
+  const sug = supportSuggestion(s);
+  const dismissed = current && current.askNo && current.askNo[s.id] === current.version;
+  box.hidden = !sug || dismissed;
+  if (box.hidden) return;
+  const top = sug.cur.factors[0];
+  $("supportAskText").innerHTML = `${ic("warn", "warn-ic")} ${mode === "compare" ? s.id + " " : ""}실패 위험이 <b>${pct(sug.cur.total)}</b>로 높아요` +
+    (top ? `<div class="why">가장 큰 원인: ${esc(top.label)}</div>` : "") +
+    `서포트를 자동으로 만들까요? <span class="why">(${SUP_NAME[sug.best.v]} → 약 ${pct(sug.best.risk.total)})</span>`;
+  box.dataset.slot = s.id; box.dataset.v = sug.best.v;
+}
+$("supportYes").addEventListener("click", () => {
+  const s = slots[$("supportAsk").dataset.slot], v = $("supportAsk").dataset.v;
+  if (!s || !s.opts || !current) return;
+  const before = riskNow(s.opts);
+  pushUndo();
+  const adv = { ...(s.opts.adv || {}) };
+  delete adv.enable_support; delete adv.support_on_build_plate_only;   // 상세 설정이 서포트를 끄고 있었다면 풀어줌
+  s.opts = { ...s.opts, support: v, adv };
+  clearPresetMark();
+  $("supportAsk").hidden = true;
+  reflectOpts();
+  scheduleSlice(s.id, 0);
+  status(`서포트(${SUP_NAME[v]})를 켰어요 · 실패 위험 ${pct(before.total)} → 약 ${pct(riskNow(s.opts).total)} · 마음에 안 들면 Ctrl+Z`);
+});
+$("supportNo").addEventListener("click", () => {
+  const id = $("supportAsk").dataset.slot;
+  if (current) { current.askNo = current.askNo || {}; current.askNo[id] = current.version; }   // 모델을 옮기거나 돌리기 전까지 다시 안 물어봄
+  $("supportAsk").hidden = true;
+});
+
+$("slice").addEventListener("click", () => saveSlot(mode === "compare" ? slots[editSlot] : slots.A));
+function saveSlot(s) {
+  if (!s || !s.result) return;
   const a = document.createElement("a");
   a.href = s.result.download; a.download = s.result.fileName;
   document.body.appendChild(a); a.click(); a.remove();
-});
+}
 
 // ---- 선수 카드 ----
 const LABEL = {
@@ -821,8 +1153,74 @@ function cardStats(s, other) {
   st.OVR = vals.length ? Math.round(vals.reduce((a, b) => a + b, 0) / vals.length) : null;
   return { st, t, g, layers: r && r.layers };
 }
+// ---- 추천: [속도] [안전] [품질] 중 하나를 고르면 더 나은 쪽 카드에 빛 ----
+let recPick = null;   // speed | safe | quality | null
+const REC_NAME = { speed: "속도", safe: "안전", quality: "품질" };
+document.querySelectorAll("#recBar button").forEach((b) => b.addEventListener("click", () => {
+  recPick = recPick === b.dataset.r ? null : b.dataset.r;   // 다시 누르면 끔
+  updateRec();
+}));
+const fmtSec = (s) => (s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.round((s % 3600) / 60)}분` : s >= 60 ? `${Math.floor(s / 60)}분 ${s % 60}초` : `${s}초`);
+// 품질 점수 (작을수록 좋음): 실제 레이어 높이 → 다림질 → 바깥 벽 속도
+function qualityKey(s) {
+  const adv = s.opts.adv || {}, base = baseValues(s.opts) || {};
+  const iron = (adv.ironing_type || base.ironing_type || "no ironing") !== "no ironing";
+  const wallSpd = Number(adv.outer_wall_speed || base.outer_wall_speed || 200);
+  return { lh: Number(s.result.layerHeight), iron, wallSpd };
+}
+function recommend(kind) {
+  const A = slots.A, B = slots.B;
+  if (!A.result || !B.result || A.busy || B.busy) return { wait: true };
+  if (kind === "speed") {
+    const a = seconds(A.result.time), b = seconds(B.result.time);
+    if (!a || !b) return { wait: true };
+    if (Math.abs(a - b) <= Math.max(a, b) * 0.02) return { tie: true, msg: `시간이 거의 같아요 (${fmtSec(a)} · ${fmtSec(b)})` };
+    const w = a < b ? "A" : "B";
+    return { win: w, msg: `${w}가 ${fmtSec(Math.abs(a - b))} 더 빨라요 (${fmtSec(Math.min(a, b))} vs ${fmtSec(Math.max(a, b))})` };
+  }
+  if (kind === "safe") {
+    const a = riskNow(A.opts), b = riskNow(B.opts);
+    if (!a || !b) return { wait: true };
+    if (Math.abs(a.total - b.total) < 0.01) return { tie: true, msg: `실패 위험이 비슷해요 (A ${pct(a.total)} · B ${pct(b.total)})` };
+    const w = a.total < b.total ? "A" : "B", top = (w === "A" ? b : a).factors[0];
+    return { win: w, msg: `${w}의 실패 위험이 더 낮아요 (${pct(Math.min(a.total, b.total))} vs ${pct(Math.max(a.total, b.total))})${top ? ` · 다른 쪽은 ‘${top.label}’` : ""}` };
+  }
+  const a = qualityKey(A), b = qualityKey(B);
+  if (Math.abs(a.lh - b.lh) > 1e-6) {
+    const w = a.lh < b.lh ? "A" : "B";
+    return { win: w, msg: `${w}의 층이 더 얇아 표면이 매끈해요 (${Math.min(a.lh, b.lh)}mm vs ${Math.max(a.lh, b.lh)}mm)` };
+  }
+  if (a.iron !== b.iron) { const w = a.iron ? "A" : "B"; return { win: w, msg: `층 높이는 같고 ${w}는 다림질을 해서 윗면이 매끈해요` }; }
+  if (Math.abs(a.wallSpd - b.wallSpd) > 1) { const w = a.wallSpd < b.wallSpd ? "A" : "B"; return { win: w, msg: `층 높이는 같고 ${w}의 바깥 벽을 더 천천히 출력해 겉면이 깔끔해요` }; }
+  return { tie: true, msg: `품질 설정이 거의 같아요 (층 ${a.lh}mm)` };
+}
+function updateRec() {
+  document.querySelectorAll("#recBar button").forEach((b) => b.classList.toggle("on", b.dataset.r === recPick));
+  const r = recPick && mode === "compare" ? recommend(recPick) : null;
+  for (const id of ["A", "B"]) {
+    const card = $("card" + id), lit = !!(r && (r.win === id || r.tie));   // 꼭 true/false (undefined면 toggle이 뒤집힘)
+    card.classList.toggle("rec-glow", lit);
+    card.classList.toggle("rec-soft", !!(lit && r.tie));
+    if (lit && !r.tie) card.dataset.rec = `${REC_NAME[recPick]} 추천`; else delete card.dataset.rec;
+  }
+  const m = $("recMsg");
+  m.hidden = !recPick;
+  if (recPick) m.textContent = !r || r.wait ? "A·B 계산이 끝나면 추천해요…" : `${REC_NAME[recPick]} 기준 · ${r.msg}`;
+}
+
+// 카드 맨 아래 "실패 위험" 줄: 낮은 쪽이 이김(초록), 마우스를 올리면 원인
+function riskLine(rk, ork, win) {
+  if (!rk) return `<div class="risk-line"><span>실패 위험</span><b>-</b></div>`;
+  const lv = riskLevel(rk.total);
+  const a = Math.round(rk.total * 100), b = ork ? Math.round(ork.total * 100) : null;
+  const tip = rk.factors.length ? "위험 요인 (추정)\n" + rk.factors.map((f) => `· ${f.label} ${pct(f.r)}${f.tip ? " → " + f.tip : ""}`).join("\n") : "눈에 띄는 위험 요인이 없어요";
+  return `<div class="risk-line ${win(a, b, true)}" title="${esc(tip)}"><span>실패 위험</span>
+    <span class="rl-bar"><i class="${lv.cls}" style="width:${Math.max(2, a)}%"></i></span><b class="lv ${lv.cls}">${a}% ${lv.name}</b></div>`;
+}
 function renderCards() {
   const a = cardStats(slots.A, slots.B), b = cardStats(slots.B, slots.A);
+  const rkOf = (s) => (s.opts && s.result ? riskNow(s.opts) : null);   // 실패 위험 (추정)
+  a.rk = rkOf(slots.A); b.rk = rkOf(slots.B);
   const win = (x, y, lowerBetter) => (x == null || y == null || x === y ? "" : (lowerBetter ? x < y : x > y) ? "win" : "lose");
   const fmtT = (s) => (s == null ? "-" : s >= 3600 ? `${Math.floor(s / 3600)}시간 ${Math.round((s % 3600) / 60)}분` : `${Math.floor(s / 60)}분 ${s % 60}초`);
   for (const [s, me, ot] of [[slots.A, a, b], [slots.B, b, a]]) {
@@ -837,7 +1235,7 @@ function renderCards() {
         <div class="ovr ${win(me.st.OVR, ot.st.OVR)}">${me.st.OVR == null ? "--" : me.st.OVR}<small>OVR</small></div>
         <div class="who"><span class="tag ${s.id === "B" ? "b" : ""}">${s.id}</span>
           <div class="name">${LABEL.quality[o.quality]} · ${LABEL.strength[o.strength]}</div>
-          <div class="sub">${LABEL.filament[o.filament]} · ${LABEL.support[o.support]}</div></div>
+          <div class="sub">${LABEL.filament[o.filament]} · ${LABEL.support[o.support]}${o.adv && Object.keys(o.adv).length ? ` · 상세 ${Object.keys(o.adv).length}` : ""}</div></div>
       </div>
       ${row("SPD", "속도", me.st.SPD, ot.st.SPD)}
       ${row("QUA", "품질", me.st.QUA, ot.st.QUA)}
@@ -848,6 +1246,7 @@ function renderCards() {
         <div class="${win(me.g, ot.g, true)}"><span>필라멘트</span><b>${me.g == null ? "-" : me.g + "g"}</b></div>
         <div><span>레이어</span><b>${me.layers || "-"}층</b></div>
       </div>
+      ${riskLine(me.rk, ot.rk, win)}
       ${s.busy ? '<div class="card-busy"><span class="spin"></span>계산 중…</div>' : ""}
       ${s.error ? '<div class="card-busy err">계산 실패</div>' : ""}`;
   }
@@ -856,9 +1255,10 @@ function renderCards() {
 function status(text, err) { const s = $("status"); s.textContent = text; s.classList.toggle("err", !!err); }
 
 // ================= 자동 설정 (글로 적은 요청 → 설정·크기·방향) =================
-let panelMode = "manual";       // manual = 버튼으로 직접, auto = 글로 적기
+let panelMode = "simple";       // simple = 간단 설정(버튼·손쉬운 사용·말로 설정), detail = 상세 설정(모든 항목)
 let autoChanged = new Set();    // 마지막 자동 설정이 바꾼 항목 (요약에서 강조)
-let autoPolicy = "balance";     // literal = 내 말대로, balance = 균형, safe = 안전 우선
+let autoPolicy = "balance";     // literal = 내 말대로, balance = 균형, safe = 안전 우선, speed = 속도 우선
+const POLICY = { literal: "내 말대로", balance: "균형", safe: "안전 우선", speed: "속도 우선" };
 // 자동으로 시험해 볼 방향 6가지 (지금 방향 기준)
 const ORIENTS = [[0, 0], [1, 1], [1, -1], [1, 2], [0, 1], [0, -1]].map(([ax, k]) =>
   new THREE.Quaternion().setFromAxisAngle(ax ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 1, 0), (k * Math.PI) / 2));
@@ -867,14 +1267,26 @@ const AXIS_NAME = { x: "가로", y: "세로", z: "높이" };
 const fmtLen = (mm) => (mm >= 10 ? `${+(mm / 10).toFixed(1)}cm` : `${+mm.toFixed(1)}mm`);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-function setPanelMode(m, focus = false) {
+function setPanelMode(m) {
   panelMode = m;
-  $("manualBox").hidden = m !== "manual";
-  $("autoBox").hidden = m !== "auto";
+  $("simpleBox").hidden = m !== "simple";
+  $("detailBox").hidden = m !== "detail";
   document.querySelectorAll("#setMode button").forEach((b) => b.classList.toggle("on", b.dataset.m === m));
   try { localStorage.setItem("easySlicer.panelMode", m); } catch (e) { /* 저장 못 해도 괜찮음 */ }
-  if (m === "auto" && focus) $("autoText").focus();
 }
+
+// 손쉬운 사용: 버튼 한 번으로 균형 / 안전 우선 / 속도 우선
+function clearPresetMark() { document.querySelectorAll("#presetPick button").forEach((b) => b.classList.remove("on")); }
+document.querySelectorAll("#presetPick button").forEach((b) => b.addEventListener("click", () => {
+  const box = $("presetResult");
+  if (!current) {
+    box.hidden = false; box.classList.add("none");
+    box.innerHTML = `<b class="h">먼저 모델을 열어주세요</b>모델 모양을 보고 맞추는 기능이에요.`;
+    return;
+  }
+  applyAuto("", { policy: b.dataset.p, box });
+  document.querySelectorAll("#presetPick button").forEach((x) => x.classList.toggle("on", x === b));
+}));
 
 function renderAutoNow(o) {
   const el = $("autoNow");
@@ -888,13 +1300,15 @@ function renderAutoNow(o) {
   }
 }
 
-function applyAuto(raw) {
+// raw = 적은 문장 ("" = 손쉬운 사용 버튼: 요청 없이 정책만), opt.policy = 정책 강제, opt.box = 결과 표시할 곳
+function applyAuto(raw, opt = {}) {
   const text = raw.trim();
-  if (!text) { $("autoText").focus(); return; }
-  const p = parsePrompt(text);
-  const box = $("autoResult");
+  const preset = !!opt.policy && !text;
+  if (!text && !preset) { $("autoText").focus(); return; }
+  const p = text ? parsePrompt(text) : { opts: {}, why: {}, notes: [], size: null, orient: null, center: false, safety: false };
+  const box = opt.box || $("autoResult");
   box.hidden = false;
-  if (!Object.keys(p.opts).length && !p.size && !p.orient && !p.center && !p.safety) {   // 알아들은 게 없음 → 아무것도 안 바꿈
+  if (!preset && !Object.keys(p.opts).length && !p.size && !p.orient && !p.center && !p.safety) {   // 알아들은 게 없음 → 아무것도 안 바꿈
     box.classList.add("none");
     box.innerHTML = `<b class="h">무슨 뜻인지 잘 모르겠어요 🤔</b>
       이런 말을 알아들어요: <i>빨리</i> · <i>예쁘게</i> · <i>튼튼하게</i> · <i>재료 아끼게</i> · <i>서포트 없이</i> ·
@@ -904,7 +1318,7 @@ function applyAuto(raw) {
   }
   const slot = slots[editSlot];
   const before = snapshot();
-  const policy = p.safety ? "safe" : autoPolicy;
+  const policy = opt.policy || (p.safety ? "safe" : autoPolicy);
   let next = { ...slot.opts, ...p.opts };
   let shape0 = null, finalShape = null, riskBefore = null, best = null;
   const lines = [];   // { tag, k, v, why }
@@ -1029,7 +1443,8 @@ function applyAuto(raw) {
     } else if (changed) {
       const g = gain(slot.opts[k]), fl = factor(slot.opts[k]);
       optLines.push({ tag: "auto", k: KEY_NAMES[k], v: NAMES[k][next[k]],
-        why: g > 0.005 ? `${fl ? `‘${fl}’ 줄이려고` : "실패 위험 줄이려고"} (위험 −${pct(g)})` : "모델을 보니 필요 없어서 (시간·뒷정리 절약)" });
+        why: g > 0.005 ? `${fl ? `‘${fl}’ 줄이려고` : "실패 위험 줄이려고"} (위험 −${pct(g)})`
+          : policy === "speed" ? "속도 우선이라 더 빠른 쪽으로 (실패 위험은 거의 그대로)" : "모델을 보니 필요 없어서 (시간·뒷정리 절약)" });
     }
   }
   lines.unshift(...optLines);
@@ -1049,7 +1464,6 @@ function applyAuto(raw) {
   box.classList.remove("none");
   const TAG = { req: "요청", mix: "타협", auto: "자동", warn: "주의" };
   const slotTag = mode === "compare" ? `${editSlot} ` : "";
-  const POLICY = { literal: "내 말대로", balance: "균형", safe: "안전 우선" };
   let meter = "";
   if (best) {
     const a = riskBefore.total, b = best.risk.total, lv = riskLevel(b);
@@ -1057,18 +1471,19 @@ function applyAuto(raw) {
       <div class="rm-top"><span>실패 위험 <small>(추정)</small></span>
         <span>${Math.abs(a - b) >= 0.005 ? `<s>${pct(a)}</s> → ` : ""}<b class="lv ${lv.cls}">${pct(b)} ${lv.name}</b></span></div>
       <div class="rm-bar"><i class="was" style="width:${Math.round(a * 100)}%"></i><i class="now ${lv.cls}" style="width:${Math.round(b * 100)}%"></i></div>
-      <div class="rm-sub">${Math.abs(a - b) >= 0.005 ? `요청 그대로 ${pct(a)} → 조정 후 ${pct(b)} · ` : ""}${POLICY[policy]} 모드${p.safety ? " (‘알아서/안전’이라고 해서)" : ""}</div>
+      <div class="rm-sub">${Math.abs(a - b) >= 0.005 ? `${preset ? "원래 설정" : "요청 그대로"} ${pct(a)} → 조정 후 ${pct(b)} · ` : ""}${POLICY[policy]} 모드${p.safety && !opt.policy ? " (‘알아서/안전’이라고 해서)" : ""}</div>
     </div>`;
   }
-  box.innerHTML = `<b class="h">✓ ${slotTag}이렇게 맞췄어요</b>${meter}<ul class="al">` +
+  const head = preset ? `✓ ${slotTag}${POLICY[policy]}으로 맞췄어요` : `✓ ${slotTag}이렇게 맞췄어요`;
+  if (preset && !lines.length) lines.push({ tag: "auto", k: "설정", v: `지금 설정이 이미 ${POLICY[policy]}에 맞아요` });
+  box.innerHTML = `<b class="h">${head}</b>${meter}<ul class="al">` +
     lines.map((l) => `<li><span class="t ${l.tag || "req"}">${TAG[l.tag || "req"]}</span><span class="k">${esc(l.k)}</span> ${esc(l.v)}` +
       `${l.same ? " <span class=\"why\">(이미 그렇게 돼 있어요)</span>" : ""}${l.why ? `<div class="why">${esc(l.why)}</div>` : ""}</li>`).join("") + "</ul>" +
     notes.map((n) => `<div class="note">· ${esc(n)}</div>`).join("") +
     `<div class="note">마음에 안 들면 ↶ 되돌리기 (Ctrl+Z) · 위험 %는 모양과 설정으로 계산한 대략적인 값이에요</div>`;
 }
 
-document.querySelectorAll("#setMode button").forEach((b) => b.addEventListener("click", () => setPanelMode(b.dataset.m, true)));
-$("toManual").addEventListener("click", () => setPanelMode("manual"));
+document.querySelectorAll("#setMode button").forEach((b) => b.addEventListener("click", () => setPanelMode(b.dataset.m)));
 $("autoGo").addEventListener("click", () => applyAuto($("autoText").value));
 $("autoText").addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey && !e.isComposing) { e.preventDefault(); applyAuto(e.target.value); }
@@ -1083,7 +1498,9 @@ function setPolicy(v) {
 }
 document.querySelectorAll("#autoPolicy button").forEach((b) => b.addEventListener("click", () => setPolicy(b.dataset.p)));
 try {
-  if (localStorage.getItem("easySlicer.panelMode") === "auto") setPanelMode("auto");
+  const pm = localStorage.getItem("easySlicer.panelMode");
+  if (pm === "detail") setPanelMode("detail");
+  else if (pm === "auto") $("autoBox").open = true;          // 예전 "자동 설정"을 쓰던 사람 → 말로 설정하기를 펼쳐 둠
   const pol = localStorage.getItem("easySlicer.policy"); if (pol) setPolicy(pol);
 } catch (e) { /* 무시 */ }
 
@@ -1096,7 +1513,7 @@ function riskNow(opts) {
     current.pivot.updateMatrixWorld(true);
     shapeCache = { model: current, key, shape: analyzeShape(current.object) };
   }
-  return riskOf(shapeCache.shape, opts);
+  return riskOf(shapeCache.shape, effOpts(opts));
 }
 
 // ================= 파일 열기 / 끌어다 놓기 =================
