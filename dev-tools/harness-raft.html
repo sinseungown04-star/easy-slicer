@@ -18,7 +18,7 @@ f.onload = async () => {
     for (const c of ["개체 밑에 레이어 깔아서", "래프트 두껍게", "래프트 없이 빨리", "밑에 깔고 튼튼하게"])
       log(`P [${c}] → ${JSON.stringify(S.parsePrompt(c).opts)}`);
 
-    d.querySelector('#setMode button[data-m="manual"]').click();
+    d.querySelector('#setMode button[data-m="simple"]').click();
     const buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
     const dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
     w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
@@ -41,7 +41,7 @@ f.onload = async () => {
     log("undo → raft " + S.slots.A.opts.raft);
 
     // auto: tiny contact model (thin column) with "빨리" in balance → raft or brim chosen?
-    d.querySelector('#setMode button[data-m="auto"]').click();
+    $("autoBox").open = true;   // 말로 설정하기
     $("autoText").value = "개체 밑에 레이어 깔아서 뽑아줘"; $("autoGo").click(); await settle();
     log("auto 밑에 레이어: raft " + S.slots.A.opts.raft + " | " + $("autoResult").innerText.replace(/\n+/g, " / "));
     log("now: " + $("autoNow").innerText.replace(/\n/g, " "));

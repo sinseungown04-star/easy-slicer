@@ -48,6 +48,28 @@ $PLATE    = @{ textured = "Textured PEI Plate"; smooth = "High Temp Plate"; cool
 $ADHESION = @{ auto = "auto_brim"; brim = "outer_only"; none = "no_brim" }
 # raft = layers printed under the model so it sticks better (value = number of raft layers)
 $RAFT     = @{ "0" = @{ raft_layers = "0" }; "3" = @{ raft_layers = "3" }; "5" = @{ raft_layers = "5" } }
+# detailed settings (UI "sang-se seol-jeong"): engine keys the browser may override, applied after the simple options.
+# process keys go into process.json, filament keys into a per-job copy of the filament profile.
+$ADV_P = @('layer_height','initial_layer_print_height','seam_position','ironing_type','fuzzy_skin','elefant_foot_compensation',
+  'xy_hole_compensation','xy_contour_compensation','wall_loops','top_shell_layers','bottom_shell_layers','top_surface_pattern',
+  'bottom_surface_pattern','wall_generator','wall_infill_order','detect_thin_wall','only_one_wall_top','sparse_infill_density',
+  'sparse_infill_pattern','infill_direction','outer_wall_speed','inner_wall_speed','sparse_infill_speed','internal_solid_infill_speed',
+  'top_surface_speed','initial_layer_speed','travel_speed','bridge_speed','support_speed','default_acceleration','enable_overhang_speed',
+  'enable_support','support_type','support_threshold_angle','support_on_build_plate_only','support_top_z_distance',
+  'support_object_xy_distance','support_interface_top_layers','brim_type','brim_width','brim_object_gap','skirt_loops',
+  'skirt_distance','raft_layers','spiral_mode','enable_arc_fitting')
+$ADV_F = @('nozzle_temperature','nozzle_temperature_initial_layer','fan_min_speed','fan_max_speed','close_fan_the_first_x_layers',
+  'overhang_fan_speed','slow_down_layer_time','filament_flow_ratio','filament_max_volumetric_speed','filament_retraction_length',
+  'filament_retraction_speed','filament_z_hop')
+# one UI field -> bed temperature for every plate type (first layer + other layers)
+$BED_KEYS = @('textured_plate_temp','textured_plate_temp_initial_layer','hot_plate_temp','hot_plate_temp_initial_layer',
+  'cool_plate_temp','cool_plate_temp_initial_layer')
+# set a profile value, keeping the shape the profile uses (some values are lists, one entry per extruder)
+function Set-Prop($obj, [string]$k, [string]$v) {
+  $old = $obj.$k
+  if ($old -is [array]) { $val = @($old | ForEach-Object { $v }) } else { $val = $v }
+  $obj | Add-Member -Force NoteProperty $k $val
+}
 $MIME = @{
   ".html" = "text/html; charset=utf-8"; ".js" = "text/javascript; charset=utf-8"; ".css" = "text/css; charset=utf-8"
   ".json" = "application/json"; ".wasm" = "application/wasm"; ".png" = "image/png"; ".svg" = "image/svg+xml"
@@ -90,6 +112,17 @@ function Invoke-Slice($req, $res) {
                        @("strength", $STRENGTH.Keys), @("support", $SUPPORT.Keys), @("plate", $PLATE.Keys), @("adhesion", $ADHESION.Keys))) {
     if (-not ($check[1] -contains $q[$check[0]])) { Send-Json $res @{ ok = $false; error = "bad option: $($check[0])" } 400; return }
   }
+  # detailed settings: {"key":"value",...}; only whitelisted keys and plain values (numbers, %, words)
+  $adv = @{}
+  if ($q.adv) {
+    try { $parsed = $q.adv | ConvertFrom-Json } catch { Send-Json $res @{ ok = $false; error = "bad option: adv" } 400; return }
+    foreach ($pr in $parsed.PSObject.Properties) {
+      $k = $pr.Name; $v = "$($pr.Value)"
+      if (-not (($ADV_P -contains $k) -or ($ADV_F -contains $k) -or $k -eq 'bed_temperature')) { Send-Json $res @{ ok = $false; error = "bad option: $k" } 400; return }
+      if ($v -notmatch '^[A-Za-z0-9_ .%()/\-]{1,40}$') { Send-Json $res @{ ok = $false; error = "bad value: $k" } 400; return }
+      $adv[$k] = $v
+    }
+  }
   $hangul = "" + [char]0xAC00 + "-" + [char]0xD7A3
   $name = ("$($q.name)" -replace ("[^\w\-" + $hangul + "]"), "_")
   if (-not $name) { $name = "model" }
@@ -110,13 +143,25 @@ function Invoke-Slice($req, $res) {
   $over = @{ curr_bed_type = $PLATE[$q.plate]; brim_type = $ADHESION[$q.adhesion] }
   foreach ($h in @($STRENGTH[$q.strength], $SUPPORT[$q.support], $RAFT[$q.raft])) { foreach ($k in $h.Keys) { $over[$k] = $h[$k] } }
   foreach ($k in $over.Keys) { $proc | Add-Member -Force NoteProperty $k $over[$k] }
+  foreach ($k in $adv.Keys) { if ($ADV_P -contains $k) { Set-Prop $proc $k $adv[$k] } }
   $procFile = Join-Path $dir "process.json"
   [IO.File]::WriteAllText($procFile, ($proc | ConvertTo-Json -Depth 20), $utf8)
+  # filament profile: the shared preset, or a per-job copy when detailed filament settings are changed
+  $filFile = Join-Path $profiles $FILAMENT[$q.filament]
+  $filKeys = @($adv.Keys | Where-Object { ($ADV_F -contains $_) -or $_ -eq 'bed_temperature' })
+  if ($filKeys.Count) {
+    $fil = Get-Content $filFile -Raw -Encoding UTF8 | ConvertFrom-Json
+    foreach ($k in $filKeys) {
+      if ($k -eq 'bed_temperature') { foreach ($bk in $BED_KEYS) { Set-Prop $fil $bk $adv[$k] } } else { Set-Prop $fil $k $adv[$k] }
+    }
+    $filFile = Join-Path $dir "filament.json"
+    [IO.File]::WriteAllText($filFile, ($fil | ConvertTo-Json -Depth 20), $utf8)
+  }
 
   $outName = "$name.gcode.3mf"
   $cliArgs = @(
     "--load-settings", "`"$(Join-Path $profiles 'machine_A1.json');$procFile`"",
-    "--load-filaments", "`"$(Join-Path $profiles $FILAMENT[$q.filament])`"",
+    "--load-filaments", "`"$filFile`"",
     "--arrange", "0", "--orient", "0", "--slice", "0",   # keep the position the user placed on the bed
     "--outputdir", "`"$dir`"", "--export-3mf", "`"$outName`"", "`"$model`""
   ) -join " "
@@ -196,6 +241,7 @@ while ($listener.IsListening) {
     $path = [Uri]::UnescapeDataString($req.Url.AbsolutePath)
     if ($path -eq "/api/slice" -and $req.HttpMethod -eq "POST") { Invoke-Slice $req $res }
     elseif ($path -eq "/api/status") { Send-Json $res @{ ok = $true; engine = [bool](Test-Engine) } }
+    elseif ($path -match '^/profiles/[A-Za-z0-9_]+\.json$') { Send-File $res $profiles $path.Substring(10) $null }   # read-only, for showing preset values
     elseif ($path.StartsWith("/jobs/")) {
       $rel = $path.Substring(6)
       $dl = if ($rel -like "*.gcode.3mf") { Split-Path $rel -Leaf } else { $null }

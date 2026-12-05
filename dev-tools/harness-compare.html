@@ -1,0 +1,85 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-compare</title></head>
+<body style="margin:0">
+<!-- A vs B: 오른쪽 큰 패널 숨김 · A·B 각자 작은 창(간단/상세 탭, 손쉬운 사용, 말로 설정, 7가지, 상세, 저장) -->
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + e.lineno));
+    w.addEventListener("unhandledrejection", (e) => log("PAGE REJECT " + (e.reason && e.reason.stack)));
+    const S = () => w.__easySlicer.slots;
+    const idle = async () => { await wait(500); for (let i = 0; i < 240 && (S().A.busy || S().B.busy); i++) await wait(250); await wait(300); };
+    await wait(1500);
+    const buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
+    const dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await idle();
+    log("preview: panel shown " + !$("panel").hidden);
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    const vw = $("view").getBoundingClientRect().width;
+    log("compare: panel hidden " + $("panel").hidden + " | view width " + vw + " | colA " + JSON.stringify($("colA").getBoundingClientRect().toJSON().width) + " colB " + $("colB").getBoundingClientRect().width);
+    const M = (id) => $("ctrl" + id);
+    const save = (id) => M(id).querySelector(".mc-save");
+    log("save buttons: " + save("A").textContent + " (" + !save("A").disabled + ") | " + save("B").textContent + " (" + !save("B").disabled + ")");
+
+    // 7가지: B 품질 빠르게
+    M("B").querySelector('.mc-seg[data-key="quality"] button[data-v="fast"]').click(); await idle();
+    log("B fast: " + S().B.opts.quality + " / A " + S().A.opts.quality + " | B layers " + S().B.result.layers);
+
+    // 상세 탭: A 레이어 0.16 + 노즐 225
+    M("A").querySelector('.mc-tabs button[data-t="detail"]').click();
+    log("A detail tab: simple hidden " + M("A").querySelector(".mc-simple").hidden + " detail shown " + !M("A").querySelector(".mc-detail").hidden + " rows " + M("A").querySelectorAll(".adv-row").length);
+    const setv = (id, k, v) => { const i = M(id).querySelector(`.adv-row[data-k="${k}"] input, .adv-row[data-k="${k}"] select`); i.value = v; i.dispatchEvent(new w.Event("change")); };
+    setv("A", "layer_height", 0.16); setv("A", "nozzle_temperature", 225); await idle();
+    log("A adv " + JSON.stringify(S().A.opts.adv) + " | B adv " + JSON.stringify(S().B.opts.adv || {}) + " | A layers " + S().A.result.layers + " (" + S().A.result.layerHeight + ") | A count " + M("A").querySelector(".adv-count").textContent + " | B count " + M("B").querySelector(".adv-count").textContent);
+    const g = await (await fetch(S().A.result.gcode)).text();
+    log("A gcode: layer 0.16 " + g.includes("; layer_height = 0.16") + " | M104 S225 " + g.includes("M104 S225"));
+    log("A card sub: " + $("cardA").querySelector(".sub").textContent);
+    $("undoBtn").click(); await idle();
+    log("undo → A adv " + JSON.stringify(S().A.opts.adv));
+
+    // 간단 탭: 손쉬운 사용 / 말로 설정
+    M("B").querySelector('.mc-presets button[data-p="speed"]').click(); await idle();
+    log("B speed preset: " + JSON.stringify(S().B.opts) + " | box " + M("B").querySelector(".mc-result").innerText.replace(/\n+/g, " / ").slice(0, 160));
+    const pr = M("A").querySelector(".mc-prompt"); pr.value = "튼튼하게"; pr.dispatchEvent(new w.KeyboardEvent("keydown", { key: "Enter", bubbles: true })); await idle();
+    log("A prompt 튼튼하게: A.strength " + S().A.opts.strength + " B.strength " + S().B.opts.strength + " | box " + M("A").querySelector(".mc-result").innerText.replace(/\n+/g, " / ").slice(0, 120));
+    // 접기
+    M("A").open = false; await wait(100);
+    log("A collapsed height " + M("A").getBoundingClientRect().height);
+    M("A").open = true;
+    // 실패 위험: 카드 줄 + 창 제목줄
+    log("risk: cardA " + $("cardA").querySelector(".risk-line").innerText.replace(/\s+/g, " ") + " | cardB " + $("cardB").querySelector(".risk-line").innerText.replace(/\s+/g, " ") +
+      " | titleA " + M("A").querySelector(".mc-risk").textContent + " | titleB " + M("B").querySelector(".mc-risk").textContent);
+    // 끌어서 옮기기: A 창을 B 쪽(오른쪽 아래)으로 끌어도 왼쪽 절반 안에 머물러야 함 (실제 마우스 끌기)
+    const v = $("view").getBoundingClientRect();
+    const sr = M("A").querySelector("summary").getBoundingClientRect();
+    const r0 = M("A").getBoundingClientRect();
+    log(`DRAG ${Math.round(sr.left + 110)} ${Math.round(sr.top + 10)} ${Math.round(v.left + v.width * 0.9)} ${Math.round(v.top + v.height - 5)}`);
+    for (let i = 0; i < 80 && !w.localStorage.getItem("easySlicer.ctrlPos"); i++) await wait(250);   // 마우스를 놓으면 저장됨
+    await wait(300);
+    const r1 = M("A").getBoundingClientRect();
+    log(`after drag: floating ${M("A").classList.contains("floating")} open ${M("A").open} | before x${Math.round(r0.left)} y${Math.round(r0.top)} → x${Math.round(r1.left)} y${Math.round(r1.top)} right ${Math.round(r1.right)} bottom ${Math.round(r1.bottom)} | half ${Math.round(v.left + v.width / 2)} viewBottom ${Math.round(v.bottom)} | inside ${r1.right <= v.left + v.width / 2 + 1 && r1.bottom <= v.bottom + 1 && r1.left >= v.left}`);
+    log("saved pos " + w.localStorage.getItem("easySlicer.ctrlPos"));
+    // 다른 탭 갔다 와도 같은 자리
+    d.querySelector('[data-mode="preview"]').click(); await wait(200);
+    log("preview: ctrlA hidden " + M("A").hidden);
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    const r2 = M("A").getBoundingClientRect();
+    log(`back to compare: x${Math.round(r2.left)} y${Math.round(r2.top)} same ${Math.abs(r2.left - r1.left) < 2 && Math.abs(r2.top - r1.top) < 2}`);
+    // 더블클릭 = 원래 자리
+    M("A").querySelector("summary").dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true, cancelable: true })); await wait(300);
+    const r3 = M("A").getBoundingClientRect();
+    log(`dblclick reset: floating ${M("A").classList.contains("floating")} x${Math.round(r3.left)} y${Math.round(r3.top)} (orig x${Math.round(r0.left)} y${Math.round(r0.top)}) saved ${w.localStorage.getItem("easySlicer.ctrlPos")}`);
+    // 비교 끝내면 패널 다시
+    d.querySelector('[data-mode="preview"]').click(); await wait(300);
+    log("back to preview: panel shown " + !$("panel").hidden + " cols hidden " + $("colA").hidden);
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

@@ -1,0 +1,140 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-detail</title></head>
+<body style="margin:0">
+<!-- 간단 설정(손쉬운 사용 균형/안전/속도) + 상세 설정 check: panel, base values, overrides reach the G-code, undo, reset -->
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function boxesSTL(boxes) {
+  let s = "solid t\n";
+  const tri = (a, b, c) => { s += `facet normal 0 0 0\nouter loop\nvertex ${a}\nvertex ${b}\nvertex ${c}\nendloop\nendfacet\n`; };
+  for (const [x0, y0, z0, x1, y1, z1] of boxes) {
+    const v = (x, y, z) => `${x} ${y} ${z}`;
+    const P = [v(x0,y0,z0), v(x1,y0,z0), v(x1,y1,z0), v(x0,y1,z0), v(x0,y0,z1), v(x1,y0,z1), v(x1,y1,z1), v(x0,y1,z1)];
+    const q = (a, b, c, d) => { tri(P[a], P[b], P[c]); tri(P[a], P[c], P[d]); };
+    q(0,3,2,1); q(4,5,6,7); q(0,1,5,4); q(1,2,6,5); q(2,3,7,6); q(3,0,4,7);
+  }
+  return s + "endsolid t\n";
+}
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + e.lineno));
+    w.addEventListener("unhandledrejection", (e) => log("PAGE REJECT " + (e.reason && e.reason.stack)));
+    const settle = async () => { await wait(300); for (let i = 0; i < 160 && $("slice").disabled; i++) await wait(250); };
+    await wait(1500);
+    const S = w.__easySlicer;
+    const A = () => S.slots.A;
+    const row = (k) => d.querySelector(`#detailBox .adv-row[data-k="${k}"]`);
+    const inp = (k) => row(k).querySelector("input,select");
+    const setv = (k, v) => { const i = inp(k); if (i.type === "checkbox") i.checked = !!v; else i.value = v; i.dispatchEvent(new w.Event("change", { bubbles: true })); };
+    const gcodeHas = async (needles) => {
+      const g = await (await fetch(A().result.gcode)).text();
+      return needles.map((n) => `${n}=${g.includes(n)}`).join(" ");
+    };
+
+    // ---- panel switch ----
+    log("labels: " + [...d.querySelectorAll("#setMode button")].map((b) => b.innerText.replace(/\n/g, " ")).join(" | "));
+    log("presets: " + [...d.querySelectorAll("#presetPick button")].map((b) => b.innerText.replace(/\n/g, " ")).join(" | "));
+    log("auto policies: " + [...d.querySelectorAll("#autoPolicy button")].map((b) => b.innerText.replace(/\n/g, " ")).join(" | "));
+    d.querySelector('#presetPick button[data-p="speed"]').click(); await wait(100);
+    log("preset w/o model: " + $("presetResult").innerText.replace(/\n/g, " / "));
+
+    let buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
+    let dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await settle();
+    log("cube: " + $("rTime").textContent + " " + $("rLayers").textContent);
+
+    d.querySelector('#setMode button[data-m="detail"]').click(); await wait(200);
+    log("detail visible " + !$("detailBox").hidden + " simple hidden " + $("simpleBox").hidden + " sections " + d.querySelectorAll("#detailBox .adv-sec").length + " rows " + d.querySelectorAll("#detailBox .adv-row").length);
+    log("base: layer " + inp("layer_height").value + " walls " + inp("wall_loops").value + " infill " + inp("sparse_infill_density").value +
+      " nozzle " + inp("nozzle_temperature").value + " bed " + inp("bed_temperature").value + " retract " + inp("filament_retraction_length").value +
+      " brim " + inp("brim_type").value + " support " + inp("enable_support").checked + " speed " + inp("outer_wall_speed").value);
+    // 간단 설정의 튼튼함이 상세 기본값에 반영되는지
+    d.querySelector('#setMode button[data-m="simple"]').click();
+    d.querySelector('.seg[data-key="strength"] button[data-v="high"]').click(); await wait(100);
+    d.querySelector('#setMode button[data-m="detail"]').click();
+    log("after 튼튼하게: walls " + inp("wall_loops").value + " infill " + inp("sparse_infill_density").value + " adv " + JSON.stringify(A().opts.adv || {}));
+    await settle();
+
+    // ---- overrides ----
+    setv("layer_height", 0.12);
+    setv("nozzle_temperature", 230);
+    setv("bed_temperature", 60);
+    setv("sparse_infill_pattern", "gyroid");
+    setv("ironing_type", "top");
+    setv("seam_position", "back");
+    setv("brim_type", "brim_ears");
+    setv("outer_wall_speed", 120);
+    setv("filament_retraction_length", 1.2);
+    setv("sparse_infill_density", 25);
+    await settle();
+    log("adv " + JSON.stringify(A().opts.adv));
+    log("count: " + d.querySelector("#detailBox .adv-count").textContent + " | changed rows " + d.querySelectorAll("#detailBox .adv-row.changed").length + " | hint layer: " + row("layer_height").querySelector(".ah").textContent);
+    log("sliced: " + $("rTime").textContent + " " + $("rLayers").textContent + " err=" + (A().error || "none"));
+    log("gcode: " + await gcodeHas(["M104 S230", "; layer_height = 0.12", "; sparse_infill_pattern = gyroid", "; ironing_type = top", "; seam_position = back",
+      "; brim_type = brim_ears", "; outer_wall_speed = 120", "; sparse_infill_density = 25%", "; textured_plate_temp = 60", "; filament_retraction_length = 1.2"]));
+    // 기본값과 같은 값을 넣으면 바꾼 것으로 치지 않음
+    setv("wall_loops", 4); await wait(100);
+    log("same-as-base wall_loops stays unchanged: " + !("wall_loops" in A().opts.adv));
+    // simple panel note
+    d.querySelector('#setMode button[data-m="simple"]').click(); await wait(100);
+    log("simple note: " + (!$("advNote").hidden) + " " + $("advNote").innerText);
+    d.querySelector('#setMode button[data-m="detail"]').click();
+
+    // ---- reset one / undo / reset all ----
+    row("seam_position").querySelector(".ar").click(); await wait(100);
+    log("reset seam: " + !("seam_position" in A().opts.adv) + " n=" + Object.keys(A().opts.adv).length);
+    $("undoBtn").click(); await wait(100);
+    log("undo seam back: " + A().opts.adv.seam_position + " input " + inp("seam_position").value);
+    d.querySelector("#detailBox .adv-search").value = "온도"; d.querySelector("#detailBox .adv-search").dispatchEvent(new w.Event("input"));
+    log("search 온도: " + [...d.querySelectorAll("#detailBox .adv-row")].filter((r) => !r.hidden).map((r) => r.dataset.k).join(","));
+    d.querySelector("#detailBox .adv-search").value = ""; d.querySelector("#detailBox .adv-search").dispatchEvent(new w.Event("input"));
+    d.querySelector("#detailBox .adv-reset-all").click(); await settle();
+    log("reset all: adv " + JSON.stringify(A().opts.adv) + " | " + $("rLayers").textContent);
+
+    // ---- spiral (vase) mode ----
+    setv("spiral_mode", true); await settle();
+    log("spiral: " + $("rTime").textContent + " " + $("rLayers").textContent + " err=" + (A().error || "none") + " gcode " + await gcodeHas(["; spiral_mode = 1"]));
+    d.querySelector("#detailBox .adv-reset-all").click(); await settle();
+
+    // ---- presets (손쉬운 사용) ----
+    d.querySelector('#setMode button[data-m="simple"]').click(); await wait(100);
+    const T = [[0, 0, 0, 10, 10, 30], [0, 0, 30, 40, 10, 35]];
+    const load = async (name, boxes) => {
+      const dt2 = new w.DataTransfer(); dt2.items.add(new w.File([boxesSTL(boxes)], name + ".stl"));
+      w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt2, bubbles: true, cancelable: true }));
+      await settle();
+    };
+    const dims = () => { const s = S.worldBox().getSize(S.camera.position.clone()); return [s.x, s.y, s.z].map((v) => v.toFixed(1)).join("x"); };
+    for (const p of ["balance", "safe", "speed"]) {
+      await load("overhangT", T);
+      d.querySelector(`#presetPick button[data-p="${p}"]`).click(); await settle();
+      const o = A().opts;
+      log(`PRESET ${p}: ${dims()} q=${o.quality} s=${o.strength} sup=${o.support} raft=${o.raft} brim=${o.adhesion} | ${$("rTime").textContent} risk ${$("rRisk").textContent} | ${$("presetResult").innerText.replace(/\n+/g, " / ")}`);
+    }
+    // 수동으로 버튼을 바꾸면 프리셋 표시가 꺼짐
+    d.querySelector('.seg[data-key="quality"] button[data-v="fine"]').click(); await wait(100);
+    log("preset mark cleared: " + !d.querySelector("#presetPick button.on"));
+    // 속도 우선 (말로 설정하기)
+    $("autoBox").open = true;
+    d.querySelector('#autoPolicy button[data-p="speed"]').click();
+    $("autoText").value = "서포트 없이"; $("autoGo").click(); await settle();
+    log("prompt speed: " + JSON.stringify(A().opts) + " | " + $("autoResult").innerText.replace(/\n+/g, " / ").slice(0, 200));
+    d.querySelector('#autoPolicy button[data-p="balance"]').click();
+    // 비교 모드: B에 상세 설정
+    d.querySelector('[data-mode="compare"]').click(); await settle();
+    d.querySelector('.slots button[data-slot="B"]').click();
+    d.querySelector('#setMode button[data-m="detail"]').click();
+    setv("layer_height", 0.28); await wait(500); await settle();
+    for (let i = 0; i < 80 && S.slots.B.busy; i++) await wait(250);
+    log("B adv " + JSON.stringify(S.slots.B.opts.adv) + " A adv " + JSON.stringify(A().opts.adv || {}) + " | B " + (S.slots.B.result && S.slots.B.result.layerHeight) + " | card " + $("cardB").querySelector(".sub").textContent);
+    d.querySelector('#setMode button[data-m="simple"]').click();
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

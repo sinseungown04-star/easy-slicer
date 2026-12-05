@@ -41,8 +41,8 @@ f.onload = async () => {
     }
 
     // ---- 2. cube: auto panel, resize, undo ----
-    d.querySelector('#setMode button[data-m="auto"]').click(); await wait(100);
-    log("auto panel visible: " + !$("autoBox").hidden + " manual hidden: " + $("manualBox").hidden);
+    $("autoBox").open = true; await wait(100);   // 말로 설정하기 = 간단 설정 안의 접이식 칸
+    log("auto box open: " + $("autoBox").open + " simple visible: " + !$("simpleBox").hidden);
     let buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
     let dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
     w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));

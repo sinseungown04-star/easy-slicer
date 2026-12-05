@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-dock</title></head>
+<body style="margin:0">
+<!-- A vs B: 설정 바꾸기 창을 바깥 벽에 끌어 붙이면 크게(도킹), 다시 떼면 작게 — 실제 마우스 끌기 -->
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + e.lineno));
+    w.localStorage.removeItem("easySlicer.ctrlPos");
+    const S = () => w.__easySlicer.slots;
+    const idle = async () => { await wait(500); for (let i = 0; i < 240 && (S().A.busy || S().B.busy); i++) await wait(250); await wait(300); };
+    await wait(1500);
+    const buf = await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
+    const dt = new w.DataTransfer(); dt.items.add(new w.File([buf], "cube.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await idle();
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    const M = (id) => $("ctrl" + id), v = $("view").getBoundingClientRect();
+    const R = (el) => { const r = el.getBoundingClientRect(); return `x${Math.round(r.left)} y${Math.round(r.top)} w${Math.round(r.width)} h${Math.round(r.height)}`; };
+    const pos = () => w.localStorage.getItem("easySlicer.ctrlPos");
+    const dragTo = async (id, x, y) => {
+      const before = pos();
+      const s = M(id).querySelector("summary").getBoundingClientRect();
+      log(`DRAG ${Math.round(s.left + 110)} ${Math.round(s.top + 10)} ${Math.round(x)} ${Math.round(y)}`);
+      for (let i = 0; i < 80 && pos() === before; i++) await wait(250);
+      await wait(400);
+    };
+    log("start A " + R(M("A")) + " | view " + Math.round(v.width) + "x" + Math.round(v.height));
+    // 1) A를 왼쪽 벽으로 → 크게
+    await dragTo("A", v.left + 2, v.top + 300);
+    const body = M("A").querySelector(".mc-body");
+    log(`A docked ${M("A").classList.contains("docked")} | ${R(M("A"))} | body ${R(body)} bottom ${Math.round(body.getBoundingClientRect().bottom)} panelBottom ${Math.round(M("A").getBoundingClientRect().bottom)} scrollH ${body.scrollHeight} clientH ${body.clientHeight} | legend left ${Math.round($("legend").getBoundingClientRect().left)} | pos ${pos()}`);
+    M("A").querySelector('.mc-tabs button[data-t="detail"]').click(); await wait(200);
+    log(`A detail tab: body ${R(body)} scrollH ${body.scrollHeight} (scrollable ${body.scrollHeight > body.clientHeight}) | row font ${w.getComputedStyle(M("A").querySelector(".adv-row")).fontSize}`);
+    // 상세 값 바꾸기도 그대로 됨
+    const inp = M("A").querySelector('.adv-row[data-k="layer_height"] input'); inp.value = 0.16; inp.dispatchEvent(new w.Event("change")); await idle();
+    log("A adv while docked " + JSON.stringify(S().A.opts.adv) + " layers " + S().A.result.layers);
+    // 2) 다시 떼어내기 → 작게
+    await dragTo("A", v.left + v.width * 0.25, v.top + 420);
+    log(`A undocked: docked ${M("A").classList.contains("docked")} floating ${M("A").classList.contains("floating")} | ${R(M("A"))} | pos ${pos()}`);
+    // 3) B를 오른쪽 벽으로
+    await dragTo("B", v.right - 2, v.top + 200);
+    log(`B docked ${M("B").classList.contains("docked")} | ${R(M("B"))} right edge ${Math.round(M("B").getBoundingClientRect().right)} (view right ${Math.round(v.right)})`);
+    // 4) 탭 갔다 와도 유지 / 더블클릭 = 원래 자리
+    d.querySelector('[data-mode="preview"]').click(); await wait(200);
+    log("preview: B hidden " + M("B").hidden);
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    log("back: B docked " + M("B").classList.contains("docked") + " " + R(M("B")));
+    await wait(500);
+    await wait(1500);
+    M("B").querySelector("summary").dispatchEvent(new w.MouseEvent("dblclick", { bubbles: true, cancelable: true })); await wait(300);
+    log(`dblclick B: docked ${M("B").classList.contains("docked")} floating ${M("B").classList.contains("floating")} ${R(M("B"))}`);
+    // 스크린샷용으로 A를 다시 붙여 둠
+    await dragTo("A", v.left + 2, v.top + 300);
+    log("A docked again " + M("A").classList.contains("docked"));
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

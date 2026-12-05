@@ -20,14 +20,17 @@ Start-Sleep 2
 $edge = @("${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe", "$env:ProgramFiles\Microsoft\Edge\Application\msedge.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
 $prof = Join-Path $env:TEMP "easy-slicer-edge-test"
 $e = Start-Process $edge -PassThru -ArgumentList "--headless=new --user-data-dir=`"$prof`" --no-first-run --disable-sync --use-angle=swiftshader --enable-unsafe-swiftshader --window-size=1400,880 --remote-debugging-port=$CdpPort http://localhost:$Port/jobs/_test/harness.html"
-$dragged = $false
+$dragsDone = 0
 for ($i = 0; $i -lt $TimeoutSec; $i++) {
   Start-Sleep 1
   $t = Get-Content $log -Raw -Encoding UTF8
-  # a harness can log "DRAG x1 y1 x2 y2" to request a real mouse drag
-  if (-not $dragged -and $t -match "DRAG (\d+) (\d+) (\d+) (\d+)") {
-    & "$dev\cdpdrag.ps1" -Port $CdpPort -X1 $Matches[1] -Y1 $Matches[2] -X2 $Matches[3] -Y2 $Matches[4] | Out-Null; $dragged = $true
+  # a harness can log "DRAG x1 y1 x2 y2" (several times, one after another) to request real mouse drags
+  $drags = [regex]::Matches("$t", "DRAG (\d+) (\d+) (\d+) (\d+)")
+  for ($k = $dragsDone; $k -lt $drags.Count; $k++) {
+    $g = $drags[$k].Groups
+    & "$dev\cdpdrag.ps1" -Port $CdpPort -X1 $g[1].Value -Y1 $g[2].Value -X2 $g[3].Value -Y2 $g[4].Value | Out-Null
   }
+  $dragsDone = $drags.Count
   if ($t -match "DONE") { break }
 }
 Get-Content $log -Encoding UTF8

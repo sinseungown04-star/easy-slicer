@@ -1,0 +1,65 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>harness-rec</title></head>
+<body style="margin:0">
+<!-- A vs B 추천: [속도][안전][품질] → 더 나은 쪽 카드에 빛 + 이유 -->
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log = (t) => fetch("http://localhost:8199/", { method: "POST", mode: "no-cors", body: t }).catch(() => {});
+const f = document.getElementById("f");
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+function boxesSTL(boxes) {
+  let s = "solid t\n";
+  const tri = (a, b, c) => { s += `facet normal 0 0 0\nouter loop\nvertex ${a}\nvertex ${b}\nvertex ${c}\nendloop\nendfacet\n`; };
+  for (const [x0, y0, z0, x1, y1, z1] of boxes) {
+    const v = (x, y, z) => `${x} ${y} ${z}`;
+    const P = [v(x0,y0,z0), v(x1,y0,z0), v(x1,y1,z0), v(x0,y1,z0), v(x0,y0,z1), v(x1,y0,z1), v(x1,y1,z1), v(x0,y1,z1)];
+    const q = (a, b, c, d) => { tri(P[a], P[b], P[c]); tri(P[a], P[c], P[d]); };
+    q(0,3,2,1); q(4,5,6,7); q(0,1,5,4); q(1,2,6,5); q(2,3,7,6); q(3,0,4,7);
+  }
+  return s + "endsolid t\n";
+}
+f.onload = async () => {
+  try {
+    const w = f.contentWindow, d = f.contentDocument, $ = (id) => d.getElementById(id);
+    w.addEventListener("error", (e) => log("PAGE ERROR " + e.message + " @" + e.lineno));
+    w.localStorage.removeItem("easySlicer.ctrlPos");
+    const S = () => w.__easySlicer.slots;
+    const idle = async () => { await wait(500); for (let i = 0; i < 240 && (S().A.busy || S().B.busy); i++) await wait(250); await wait(300); };
+    await wait(1500);
+    // T자 모델: 서포트 없으면 위험 큼 → A(보통·서포트 없음) vs B(정밀·서포트) 처럼 갈림
+    const dt = new w.DataTransfer(); dt.items.add(new w.File([boxesSTL([[0, 0, 0, 10, 10, 30], [0, 0, 30, 40, 10, 35]])], "T.stl"));
+    w.dispatchEvent(new w.DragEvent("drop", { dataTransfer: dt, bubbles: true, cancelable: true }));
+    await idle();
+    log("model mode: recBar hidden " + $("recBar").hidden);
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    $("ctrlB").querySelector('.mc-seg[data-key="support"] button[data-v="plate"]').click(); await idle();
+    const st = () => ["A", "B"].map((id) => `${id}:${$("card" + id).classList.contains("rec-glow") ? ($("card" + id).classList.contains("rec-soft") ? "soft" : "GLOW") : "-"}${$("card" + id).dataset.rec ? "[" + $("card" + id).dataset.rec + "]" : ""}`).join(" ");
+    log(`A ${S().A.opts.quality}/${S().A.opts.support} ${S().A.result.time} | B ${S().B.opts.quality}/${S().B.opts.support} ${S().B.result.time} | bar shown ${!$("recBar").hidden} msg hidden ${$("recMsg").hidden}`);
+    for (const k of ["speed", "safe", "quality"]) {
+      d.querySelector(`#recBar button[data-r="${k}"]`).click(); await wait(200);
+      log(`${k}: ${st()} | ${$("recMsg").textContent}`);
+    }
+    // 같은 버튼 다시 → 끔
+    d.querySelector('#recBar button[data-r="quality"]').click(); await wait(200);
+    log(`toggle off: ${st()} msg hidden ${$("recMsg").hidden}`);
+    // 같은 설정으로 맞추면 비슷 (soft)
+    d.querySelector('#recBar button[data-r="quality"]').click();
+    $("ctrlA").querySelector('.mc-seg[data-key="quality"] button[data-v="fine"]').click(); await idle();
+    log(`same quality: ${st()} | ${$("recMsg").textContent}`);
+    // 상세 설정 다림질 → 품질 동률 깨기
+    $("ctrlA").querySelector('.mc-tabs button[data-t="detail"]').click();
+    const sel = $("ctrlA").querySelector('.adv-row[data-k="ironing_type"] select'); sel.value = "top"; sel.dispatchEvent(new w.Event("change"));
+    await wait(200); log(`while recalculating: ${$("recMsg").textContent}`);
+    await idle();
+    log(`ironing A: ${st()} | ${$("recMsg").textContent}`);
+    d.querySelector('#recBar button[data-r="speed"]').click(); await wait(200);
+    log(`speed now: ${st()} | ${$("recMsg").textContent}`);
+    d.querySelector('[data-mode="preview"]').click(); await wait(200);
+    log("preview: recBar hidden " + $("recBar").hidden + " cardA glow " + $("cardA").classList.contains("rec-glow"));
+    d.querySelector('[data-mode="compare"]').click(); await idle();
+    d.querySelector('#recBar button[data-r="safe"]').click(); await wait(800); const a=$("supportAsk").getBoundingClientRect(), rb=$("recBar").getBoundingClientRect(); log(`ask shown ${!$("supportAsk").hidden} bottom ${Math.round(a.bottom)} | recBar top ${Math.round(rb.top)} | overlap ${!$("supportAsk").hidden && a.bottom > rb.top}`);
+  } catch (e) { log("HARNESS ERROR " + e.message + " " + e.stack); }
+  log("DONE");
+};
+</script>
+</body></html>

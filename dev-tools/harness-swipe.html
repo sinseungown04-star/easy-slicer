@@ -1,0 +1,49 @@
+<!doctype html><html><head><meta charset="utf-8"></head><body style="margin:0">
+<iframe id="f" src="/" style="width:1400px;height:860px;border:0;display:block"></iframe>
+<script>
+const log=(t)=>fetch("http://localhost:8199/",{method:"POST",mode:"no-cors",body:t}).catch(()=>{});
+const f=document.getElementById("f"), wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+f.onload=async()=>{try{const w=f.contentWindow,d=f.contentDocument,$=(id)=>d.getElementById(id);
+w.addEventListener("error",(e)=>log("PAGE ERROR "+e.message+" @"+e.lineno));
+w.localStorage.removeItem("easySlicer.ctrlPos");
+const S=()=>w.__easySlicer.slots; const idle=async()=>{await wait(500);for(let i=0;i<240&&(S().A.busy||S().B.busy);i++)await wait(250);await wait(300);};
+await wait(1500);
+const buf=await (await fetch("/jobs/_test/cube.stl")).arrayBuffer();
+const dt=new w.DataTransfer();dt.items.add(new w.File([buf],"cube.stl"));w.dispatchEvent(new w.DragEvent("drop",{dataTransfer:dt,bubbles:true,cancelable:true}));
+await idle();
+const ctr=(el)=>{const r=el.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2];};
+const pe=(type,el,x,y)=>el.dispatchEvent(new w.PointerEvent(type,{clientX:x,clientY:y,button:0,buttons:type==="pointerup"?0:1,bubbles:true,pointerId:1,isPrimary:true}));
+async function swipe(from,to,label,peekCheck){const [x0,y]=ctr(from),[x1]=ctr(to);pe("pointerdown",from,x0,y);
+ for(let k=1;k<=8;k++){pe("pointermove",from,x0+(x1-x0)*k/8,y);await wait(20);}
+ const pk=to.classList.contains("peek"), sw=to.parentElement.classList.contains("swiping");
+ pe("pointerup",to,x1,y);await wait(50);log(`${label}: during drag peek ${pk} swiping ${sw} | after: target on ${to.classList.contains("on")} swiping-left ${to.parentElement.classList.contains("swiping")}`);}
+// 1) 오른쪽 패널 품질: 보통 → 정밀하게 (끌기)
+const q=d.querySelector('#panel .seg[data-key="quality"]');
+await swipe(q.querySelector('[data-v="normal"]'),q.querySelector('[data-v="fine"]'),"panel quality normal->fine");
+log("opts quality "+S().A.opts.quality); await idle();
+log("layers after swipe "+S().A.result.layers);
+// 2) 끌어서 원래 칸으로 돌아오면 그대로
+await swipe(q.querySelector('[data-v="fine"]'),q.querySelector('[data-v="fine"]'),"same cell");
+log("opts quality still "+S().A.opts.quality);
+// 3) 그냥 누르기는 그대로 동작
+q.querySelector('[data-v="fast"]').click(); await wait(100); log("click fast -> "+S().A.opts.quality); await idle();
+// 4) 비교 모드 작은 창 서포트: 없음 → 전부
+d.querySelector('[data-mode="compare"]').click(); await idle();
+const ms=$("ctrlB").querySelector('.mc-seg[data-key="support"]');
+await swipe(ms.querySelector('[data-v="none"]'),ms.querySelector('[data-v="auto"]'),"mini B support none->auto");
+log("B support "+S().B.opts.support+" | A support "+S().A.opts.support);
+// 5) 작은 창 탭 간단 → 상세
+const tb=$("ctrlA").querySelector(".mc-tabs");
+await swipe(tb.querySelector('[data-t="simple"]'),tb.querySelector('[data-t="detail"]'),"mini A tabs simple->detail");
+log("A detail shown "+!$("ctrlA").querySelector(".mc-detail").hidden);
+// 6) 창 단추: 노랑 = 좁은 막대, 다시 = 넓게 / 초록 = 크게 / 빨강 = 접기
+const A=$("ctrlA"); log("dots gone "+!A.querySelector(".tl")+" grip "+!!A.querySelector(".grip")); A.querySelector(".mc-edge").click(); await wait(300);
+log(`rail: ${A.classList.contains("rail")} w ${Math.round(A.getBoundingClientRect().width)} presets visible ${A.querySelector(".mc-presets").offsetHeight>0} rows hidden ${A.querySelector(".mc-rows").offsetHeight===0}`);
+A.querySelector(".mc-presets [data-p=safe]").click(); await idle(); log("rail preset safe -> A support "+S().A.opts.support);
+await wait(300); log("shot-rail"); await wait(1500);
+A.querySelector(".mc-edge").click(); await wait(300); log(`edge -> rail ${A.classList.contains("rail")} w ${Math.round(A.getBoundingClientRect().width)}`);
+A.querySelector("summary").click(); await wait(300); log(`summary click -> open ${A.open}`); A.querySelector("summary").click(); await wait(300); log(`again -> open ${A.open}`);
+w.localStorage.removeItem("easySlicer.ctrlRail");
+await idle();
+}catch(e){log("HARNESS ERROR "+e.message+" "+e.stack);} log("DONE");};
+</script></body></html>
